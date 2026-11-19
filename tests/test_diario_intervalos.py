@@ -143,6 +143,64 @@ class TestRangeQueries(DiarioTestBase):
         ))
 
 
+class TestKmDiaBuraco(DiarioTestBase):
+    """km diário vs viagens que cruzam buracos sem snapshot (18/11/2026:
+    placa morta 27h engoliu 500 km — a barra do dia mostrava 481, real ~981).
+    Regra: prevalece max(Δodômetro da série, Σ viagens iniciadas no dia)."""
+
+    def _trip_od(self, ts_a, ts_b, odo_a, odo_b):
+        conn = self._conn()
+        try:
+            bc._insert_trip(conn, {
+                "start_ts": ts_a, "end_ts": ts_b,
+                "start_odo": odo_a, "end_odo": odo_b,
+                "soc_start": 50.0, "soc_end": 40.0,
+                "start_point": {"lat": -23.44, "lon": -47.50},
+                "end_point": {"lat": -23.60, "lon": -47.60},
+            })
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_viagem_cruzando_buraco_conta_no_dia_da_partida(self):
+        # dia A: odo 100→110 observados; viagem de 10 km (ladrilha a série)
+        # e viagem de 100 km que cruza para o dia B sem NENHUM snapshot no
+        # buraco; dia B só volta a amostrar depois do fim da viagem.
+        self._snap(_brt_epoch(DIA_A, 9), 100.0, 80.0)
+        self._snap(_brt_epoch(DIA_A, 18), 110.0, 70.0)
+        self._trip_od(_brt_epoch(DIA_A, 14), _brt_epoch(DIA_A, 15),
+                      100.0, 110.0)
+        self._trip_od(_brt_epoch(DIA_A, 20), _brt_epoch(DIA_B, 10),
+                      110.0, 210.0)
+        self._snap(_brt_epoch(DIA_B, 14), 215.0, 60.0)
+        out = bc.daily_trips_between(DIA_A, DIA_B)
+        # dia A: Δ série = 10, mas Σ viagens = 110 (10 + 100 cegos) → 110
+        self.assertEqual(out[DIA_A]["km"], 110.0)
+        self.assertEqual(out[DIA_A]["trips"], 2)
+        # dia B: viagem iniciou no dia A; só o visto (1 snapshot) → 0 km
+        self.assertEqual(out[DIA_B]["km"], 0.0)
+        self.assertEqual(out[DIA_B]["trips"], 0)
+
+    def test_dia_observado_nao_infla(self):
+        # dia bem observado: Δ série (20) > Σ viagens (10) → segue o odômetro
+        self._snap(_brt_epoch(DIA_A, 9), 100.0, 80.0)
+        self._snap(_brt_epoch(DIA_A, 18), 120.0, 70.0)
+        self._trip_od(_brt_epoch(DIA_A, 12), _brt_epoch(DIA_A, 13),
+                      100.0, 110.0)
+        out = bc.daily_trips_between(DIA_A, DIA_A)
+        self.assertEqual(out[DIA_A]["km"], 20.0)
+
+    def test_dia_totalmente_cego_com_viagem_propria(self):
+        # dia sem nenhum snapshot mas com viagem iniciada nele: entra na
+        # série com o km da viagem (antes nem aparecia com km)
+        self._snap(_brt_epoch(DIA_A, 18), 110.0, 70.0)
+        self._trip_od(_brt_epoch(DIA_B, 8), _brt_epoch(DIA_B, 14),
+                      110.0, 210.0)
+        out = bc.daily_trips_between(DIA_A, DIA_B)
+        self.assertEqual(out[DIA_B]["km"], 100.0)
+        self.assertEqual(out[DIA_B]["trips"], 1)
+
+
 class TestDiarioEndpoints(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient

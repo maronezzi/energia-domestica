@@ -878,14 +878,23 @@ def daily_trips(days: int = 14) -> dict:
 
 def daily_trips_between(start_str: str, end_str: str) -> dict:
     """Mesma série do daily_trips, porém num intervalo local (BRT,
-    inclusive) — alimenta o diário de bordo no modo intervalo."""
+    inclusive) — alimenta o diário de bordo no modo intervalo.
+
+    km por dia: o Δodômetro da série de snapshots é a verdade só quando ela
+    enxerga o dia inteiro — um buraco sem snapshot (placa morta, 18/11/2026,
+    27h) engole o trecho dirigido e o km some da barra do dia. A viagem que
+    cruzou o buraco está em byd_trips com Δodômetro exato, então prevalece a
+    soma das viagens iniciadas no dia quando ela passa o Δ da série. Em dia
+    bem observado as viagens LADRILHAM o odômetro (ancoradas em pontos
+    parados) — a soma nunca passa o Δ, então o max só muda o valor quando há
+    trecho cego e nunca infla o dia normal."""
     start, _ = _brt_day_bounds(start_str)
     _, end = _brt_day_bounds(end_str)
     odo = _odo_series_between(start, end)
     try:
         conn = sqlite3.connect(DB_FILE, check_same_thread=False)
         rows = conn.execute(
-            "SELECT start_ts, end_ts FROM byd_trips "
+            "SELECT start_ts, end_ts, start_odo, end_odo FROM byd_trips "
             "WHERE start_ts >= ? AND start_ts < ?",
             (start, end),
         ).fetchall()
@@ -900,7 +909,8 @@ def daily_trips_between(start_str: str, end_str: str) -> dict:
             "trips": 0,
             "seconds": 0,
         }
-    for start_ts, end_ts in rows:
+    trip_km: dict = {}
+    for start_ts, end_ts, s_odo, e_odo in rows:
         day = _brt_day(start_ts)
         d = out.setdefault(
             day, {"km": 0.0, "kwh_ev": 0.0, "trips": 0, "seconds": 0}
@@ -908,6 +918,13 @@ def daily_trips_between(start_str: str, end_str: str) -> dict:
         d["trips"] += 1
         if end_ts and start_ts:
             d["seconds"] += max(0, int(end_ts - start_ts))
+        km_t = (e_odo or 0) - (s_odo or 0)
+        if km_t > 0:
+            trip_km[day] = trip_km.get(day, 0.0) + km_t
+    for day, km_t in trip_km.items():
+        d = out[day]
+        if km_t > d["km"]:
+            d["km"] = round(km_t, 1)
     for d in out.values():
         d["kwh_per_100km"] = (
             round(d["kwh_ev"] / d["km"] * 100, 1) if d["km"] >= 2 else None

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased] - 2026-11-19
+
+### Fixed
+- 🚗 **km diários engolidos por buracos sem snapshot — o apagão de 18/11 (27,2h) sumiu 500 km da barra do dia** — `daily_trips_between` derivava o km do dia só da série de snapshots do odômetro (`_odo_series_between`): trecho dirigido dentro de um buraco sem coleta simplesmente não existia para o gráfico (18/11 mostrava 481 km de ~981 reais; os 500 km da viagem de retorno, cruzada durante a placa morta, não caíam em dia nenhum porque o primeiro snapshot de 19/11 já nascia com o odômetro avançado). A viagem está em `byd_trips` com o Δodômetro exato das pontas, então o dia agora mostra `max(Δ série, Σ km das viagens iniciadas nele)`: em dia bem observado as viagens LADRILHAM o odômetro (ancoradas em pontos parados) e a soma nunca passa o Δ — o max só muda o valor quando há trecho cego, sem inflar o dia normal (coberto por teste). Viagens de dia totalmente sem snapshot ganham linha própria com o km da viagem. 3 testes novos (240 no total, 1 falha pré-existente no test_manutencao).
+
 ## [Unreleased] - 2026-11-03
 
 ### Fixed
