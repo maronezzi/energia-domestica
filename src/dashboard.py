@@ -21,6 +21,7 @@ import os
 
 import tinytuya
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 import uvicorn
 
@@ -152,10 +153,25 @@ def _ttl_get_or_compute(key, ttl, fn):
     hit = _ttl_get(key, ttl)
     if hit is not None:
         return hit
+    stale = _ttl_get(key, 10 ** 12)
     with _inflight_lock:
         busy = _inflight.get(key, False)
         if not busy:
             _inflight[key] = True
+    if stale is not None:
+        # Stale-while-revalidate: devolve o valor anterior imediatamente (<1ms)
+        # e atualiza em background em uma única thread, sem travar a UI.
+        if not busy:
+            def _bg():
+                try:
+                    _ttl_put(key, fn())
+                except Exception:
+                    pass
+                finally:
+                    with _inflight_lock:
+                        _inflight[key] = False
+            threading.Thread(target=_bg, daemon=True).start()
+        return stale
     if busy:
         for _ in range(20):
             stale = _ttl_get(key, 10 ** 12)
@@ -222,8 +238,10 @@ def _kwh_snapshots_plus_missing_days(
         ).fetchall()
     }
     total = sum(snaps.values())
+    today_str = datetime.now().strftime("%Y-%m-%d")
     day = datetime.fromisoformat(start).date()
     last = datetime.fromisoformat(end).date()
+    backfilled = False
     while day < last:
         ds = day.strftime("%Y-%m-%d")
         if ds not in snaps:
@@ -233,8 +251,28 @@ def _kwh_snapshots_plus_missing_days(
                 (ds, nd),
             ).fetchone()
             if has_readings:
-                total += _sql_kwh(conn, col, ds, nd, min_avg_w)
+                val = _sql_kwh(conn, col, ds, nd, min_avg_w)
+                total += val
+                # Dia já fechado (< hoje): persiste em daily_snapshots (inclusive
+                # 0.0 para breaker em dias sem carga) para evitar reintegrar ~15k
+                # linhas/dia a cada expiração do TTL na CubieBoard.
+                if ds < today_str and (device == "breaker" or val > 0):
+                    try:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO daily_snapshots "
+                            "(snapshot_date, device, energy_kwh, created_at) "
+                            "VALUES (?, ?, ?, ?)",
+                            (ds, device, val, datetime.now().isoformat()),
+                        )
+                        backfilled = True
+                    except sqlite3.OperationalError:
+                        pass
         day += timedelta(days=1)
+    if backfilled:
+        try:
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
     return round(total, 4)
 
 
@@ -2215,21 +2253,52 @@ def db_daily_history(days=30, year=None, month=None):
             ).fetchone()
             today_avg = round(r[0], 1) if r and r[0] is not None else 0.0
 
+        backfilled = False
         for i, day in enumerate(sorted_days):
-            f1 = f1_daily.get(day, 0)
-            br = br_daily.get(day, 0)
+            has_f1 = day in f1_daily and f1_daily[day] is not None
+            has_br = day in br_daily and br_daily[day] is not None
+            f1 = f1_daily.get(day, 0) if has_f1 else 0
+            br = br_daily.get(day, 0) if has_br else 0
 
             next_day = sorted_days[i + 1] if i + 1 < len(sorted_days) else tomorrow
 
             # Dias fechados usam o snapshot (autoritativo). O dia EM CURSO é
             # sempre integrado ao vivo — um snapshot dele (backfill pós-migração
             # ou restart) é parcial e congelaria a barra do dia até a meia-noite.
-            if day == today_str or f1 == 0:
+            if day == today_str or not has_f1:
                 f1 = _sql_kwh(conn, "power", day, next_day)
+                if day < today_str and f1 > 0:
+                    try:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO daily_snapshots "
+                            "(snapshot_date, device, energy_kwh, created_at) "
+                            "VALUES (?, 'fase1', ?, ?)",
+                            (day, f1, datetime.now().isoformat()),
+                        )
+                        backfilled = True
+                    except sqlite3.OperationalError:
+                        pass
 
             # Breaker (carro) — phase_c stores breaker power.
-            if day == today_str or br == 0:
-                br = _sql_kwh(conn, "phase_c", day, next_day)
+            # Snapshot 0.0 em dias sem carga evita re-escanear ~15k linhas/dia.
+            if day == today_str or not has_br:
+                br = _sql_kwh(conn, "phase_c", day, next_day, min_avg_w=1.0)
+                if day < today_str:
+                    has_r = conn.execute(
+                        "SELECT 1 FROM readings WHERE device='fase1' AND timestamp>=? AND timestamp<? LIMIT 1",
+                        (day, next_day),
+                    ).fetchone()
+                    if has_r:
+                        try:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO daily_snapshots "
+                                "(snapshot_date, device, energy_kwh, created_at) "
+                                "VALUES (?, 'breaker', ?, ?)",
+                                (day, br, datetime.now().isoformat()),
+                            )
+                            backfilled = True
+                        except sqlite3.OperationalError:
+                            pass
 
             result.append(
                 {
@@ -2242,6 +2311,12 @@ def db_daily_history(days=30, year=None, month=None):
                     "avg_power_w": f1_avg.get(day) or (today_avg if day == today_str else 0),
                 }
             )
+
+        if backfilled:
+            try:
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
 
         return result
     finally:
@@ -3604,7 +3679,7 @@ def poll_loop():
                                  avg_power_w = excluded.avg_power_w""",
                             (closing_day, f1_kwh, f1_avg_w, datetime.now().isoformat()),
                         )
-                    if br_kwh > 0:
+                    if f1_rows or br_kwh > 0:
                         conn.execute(
                             """INSERT INTO daily_snapshots (snapshot_date, device, energy_kwh, created_at)
                                VALUES (?, 'breaker', ?, ?)
@@ -3658,6 +3733,7 @@ def poll_loop():
 
 # ─── FastAPI app ────────────────────────────────────────────────
 app = FastAPI()
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 @app.get("/api/status")
@@ -5155,7 +5231,28 @@ if __name__ == "__main__":
             f"🔄 Sessão recuperada da config: SOC {_cfg.get('car_current_soc')}% → {_cfg.get('car_target_soc')}%"
         )
 
+    def _warmup_caches():
+        """Pré-aquece caches de agregados e faz backfill de snapshots fechados
+        em background logo após o boot para que o 1º acesso da UI seja rápido."""
+        try:
+            now = datetime.now()
+            _ttl_get_or_compute(("today",), 15, db_today_stats)
+            _ttl_get_or_compute(
+                ("monthly", now.year, now.month),
+                45,
+                lambda: db_monthly_stats(now.year, now.month),
+            )
+            _ttl_get_or_compute(
+                ("daily_history", 30, now.year, now.month),
+                45,
+                lambda: db_daily_history(days=30, year=now.year, month=now.month),
+            )
+            print("🔥 Caches de agregados pré-aquecidos")
+        except Exception as e:
+            print(f"⚠️ Warmup de cache falhou: {e}")
+
     threading.Thread(target=poll_loop, daemon=True).start()
+    threading.Thread(target=_warmup_caches, daemon=True).start()
     byd_client.start()
     # Bind address:
     #   ENERGIA_HOST=127.0.0.1 (default, safer — only loopback)

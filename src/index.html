@@ -12,9 +12,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Energia">
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css" media="print" onload="this.media='all'">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js" defer></script>
     <style>
         *{margin:0;padding:0;box-sizing:border-box}
         :root{
@@ -1560,31 +1560,54 @@ async function stopCharge() {
     } catch(e) { a.className = 'alert err'; a.textContent = '❌ ' + e.message; }
 }
 
+let lastToday = null;
+let _todayInflight = false;
+
+function applyTodayUI(td) {
+    if (!td) return;
+    lastToday = td;
+    const houseKwh = td.today_kwh ?? null;
+    const carKwh = td.breaker_kwh ?? 0;
+    const E = houseKwh != null ? houseKwh + carKwh : null;
+    document.getElementById('vEnergy').textContent = E > 0 ? E.toFixed(3) : '—';
+    document.getElementById('vEnergySub').textContent = `casa ${houseKwh != null ? houseKwh.toFixed(3) : '—'}\ncarro ${carKwh.toFixed(3)} kWh`;
+    document.getElementById('p1E').textContent = houseKwh > 0 ? houseKwh.toFixed(3) : '—';
+    document.getElementById('vTodayCost').textContent = fmtR(td.today_cost || 0);
+    document.getElementById('vMonthCost').textContent = fmtR(td.month_cost || 0);
+    // Quebra por medidor (regra da conta de luz: custo TOTAL = casa + carro)
+    const cost = td.kwh_cost || kwhCost || 0;
+    document.getElementById('vTodayCostSub').textContent =
+        `casa ${fmtR((td.today_kwh || 0) * cost)}\ncarro ${fmtR((td.breaker_kwh || 0) * cost)}`;
+    document.getElementById('vMonthCostSub').textContent =
+        `casa ${fmtR((td.month_kwh || 0) * cost)}\ncarro ${fmtR((td.month_breaker_kwh || 0) * cost)}`;
+    document.getElementById('vTodayCost').title =
+        `Casa ${(td.today_kwh || 0).toFixed(2)} + Carro ${(td.breaker_kwh || 0).toFixed(2)} kWh × R$ ${cost.toFixed(3)}/kWh`;
+    document.getElementById('vMonthCost').title =
+        `Casa ${(td.month_kwh || 0).toFixed(2)} + Carro ${(td.month_breaker_kwh || 0).toFixed(2)} kWh × R$ ${cost.toFixed(3)}/kWh`;
+    if (td.kwh_cost) kwhCost = td.kwh_cost;
+}
+
 async function fetchStatus() {
+    // Dispara /api/today em paralelo sem bloquear a renderização ao vivo:
+    // /api/status + /api/charge/state chegam em ~40ms e já pintam a tela.
+    if (!_todayInflight) {
+        _todayInflight = true;
+        fetch('/api/today')
+            .then(r => r.ok ? r.json() : null)
+            .then(td => { if (td) applyTodayUI(td); })
+            .catch(() => {})
+            .finally(() => { _todayInflight = false; });
+    }
     try {
-        const [status, today, charge] = await Promise.all([
+        const [status, charge] = await Promise.all([
             fetch('/api/status'),
-            fetch('/api/today'),
             fetch('/api/charge/state'),
         ]);
-        const data = await status.json(), td = await today.json();
+        const data = await status.json();
         const c = await charge.json();
         lastCharge = c;
-        updateUI(data, td);
+        updateUI(data, lastToday);
         updateChargeSession(c);
-        document.getElementById('vTodayCost').textContent = fmtR(td.today_cost || 0);
-        document.getElementById('vMonthCost').textContent = fmtR(td.month_cost || 0);
-        // Quebra por medidor (regra da conta de luz: custo TOTAL = casa + carro)
-        const cost = td.kwh_cost || kwhCost || 0;
-        document.getElementById('vTodayCostSub').textContent =
-            `casa ${fmtR((td.today_kwh || 0) * cost)}\ncarro ${fmtR((td.breaker_kwh || 0) * cost)}`;
-        document.getElementById('vMonthCostSub').textContent =
-            `casa ${fmtR((td.month_kwh || 0) * cost)}\ncarro ${fmtR((td.month_breaker_kwh || 0) * cost)}`;
-        document.getElementById('vTodayCost').title =
-            `Casa ${(td.today_kwh || 0).toFixed(2)} + Carro ${(td.breaker_kwh || 0).toFixed(2)} kWh × R$ ${cost.toFixed(3)}/kWh`;
-        document.getElementById('vMonthCost').title =
-            `Casa ${(td.month_kwh || 0).toFixed(2)} + Carro ${(td.month_breaker_kwh || 0).toFixed(2)} kWh × R$ ${cost.toFixed(3)}/kWh`;
-        if (td.kwh_cost) kwhCost = td.kwh_cost;
     } catch {
         document.getElementById('liveDot').classList.add('offline');
         document.getElementById('statusText').textContent = 'Offline';

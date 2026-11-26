@@ -40,9 +40,21 @@ alerta() { # $1=slug $2=mensagem
     fi
 }
 
+# ── SD card: /media/mmcblk0p1 caiu para read-only? (FAT errors=remount-ro) ──
+if awk '$2=="/media/mmcblk0p1"{print $4}' /proc/mounts | grep -qE '(^|,)ro(,|$)'; then
+    alerta sd-ro "🔴 *SD /media/mmcblk0p1 entrou em READ-ONLY na cubie2* — SQLite/energia sem escrita; rode fsck.vfat! $(date '+%d/%m %H:%M')"
+fi
+
 # ── energia: API na 8050 respondendo? ──
+# Usa restart (e fallback zap+start) em vez de start: se o supervise-daemon
+# ficar vivo com filho morto/zumbi (incidente 25/11/2026), `start` é no-op
+# ("WARNING: energia has already been started") e o serviço fica morto.
 if ! wget -q -O /dev/null --timeout=8 http://127.0.0.1:8050/api/status 2>/dev/null; then
-    rc-service energia start >/dev/null 2>&1
+    rc-service energia restart >/dev/null 2>&1 || {
+        rc-service energia zap >/dev/null 2>&1
+        pkill -9 -f 'energia/src/dashboard.py' 2>/dev/null || true
+        rc-service energia start >/dev/null 2>&1
+    }
     sleep 45  # carrega o DB de ~71MB antes de re-checar
     if ! wget -q -O /dev/null --timeout=8 http://127.0.0.1:8050/api/status 2>/dev/null; then
         alerta energia "🔴 *energia DOWN na cubie2* — watchdog tentou restart sem sucesso $(date '+%d/%m %H:%M')"
@@ -69,7 +81,11 @@ fi
 
 # ── DNS: AdGuardHome respondendo? (localhost = /etc/hosts, sem upstream) ──
 if ! nslookup localhost 127.0.0.1 >/dev/null 2>&1; then
-    rc-service adguardhome start >/dev/null 2>&1
+    if [ -x /etc/adguardhome/start.sh ]; then
+        /etc/adguardhome/start.sh >/dev/null 2>&1
+    else
+        rc-service adguardhome restart >/dev/null 2>&1
+    fi
     sleep 5
     if ! nslookup localhost 127.0.0.1 >/dev/null 2>&1; then
         alerta dns "🔴 *DNS morto na cubie2* — watchdog tentou restart sem sucesso $(date '+%d/%m %H:%M')"
