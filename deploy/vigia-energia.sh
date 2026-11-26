@@ -45,6 +45,23 @@ if awk '$2=="/media/mmcblk0p1"{print $4}' /proc/mounts | grep -qE '(^|,)ro(,|$)'
     alerta sd-ro "🔴 *SD /media/mmcblk0p1 entrou em READ-ONLY na cubie2* — SQLite/energia sem escrita; rode fsck.vfat! $(date '+%d/%m %H:%M')"
 fi
 
+# ── Rota default: cabo (eth0) morto não pode prender o tráfego de saída ──
+# network-fix.start só testa no boot; se eth0 perder o gateway depois
+# (ex.: bloqueio ONT / flap), remove a rota default da eth0 para cair na wlan0.
+# Se eth0 voltar a responder ao gateway, restaura a rota default (metric 202).
+if ip route show default | grep -q 'dev eth0'; then
+    if ! ping -c 2 -W 2 -I eth0 192.168.18.1 >/dev/null 2>&1; then
+        if ping -c 1 -W 2 -I wlan0 192.168.18.1 >/dev/null 2>&1; then
+            ip route del default via 192.168.18.1 dev eth0 2>/dev/null
+            alerta rota-eth0 "🟡 *eth0 sem gateway na cubie2* — rota default migrada para wlan0 $(date '+%d/%m %H:%M')"
+        fi
+    fi
+elif ip link show eth0 2>/dev/null | grep -q 'state UP'; then
+    if ping -c 1 -W 2 -I eth0 192.168.18.1 >/dev/null 2>&1; then
+        ip route add default via 192.168.18.1 dev eth0 metric 202 2>/dev/null
+    fi
+fi
+
 # ── energia: API na 8050 respondendo? ──
 # Usa restart (e fallback zap+start) em vez de start: se o supervise-daemon
 # ficar vivo com filho morto/zumbi (incidente 25/11/2026), `start` é no-op
