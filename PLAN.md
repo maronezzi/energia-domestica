@@ -37,4 +37,4 @@
    - Check: `git log -1` + push sem erro.
 
 7. **Deploy + verificação na placa** — `./deploy_cubie.sh` (guarda de carga embutida); na placa: `curl` de `/manifest.json`, `/sw.js` e ícones = 200; browser apontando para a placa carrega o dashboard e a barra inferior funciona.
-   - Check: evidências curl (status + content-type) + screenshot ao vivo da placa.
+   - Check: evidências curl (status + content-type) + screenshot ao vivo da placa. ⏳ **BLOQUEADO pela guarda de carga às 18:38 (carro a 45%, carregando — nada foi rsyncado, placa intocada). Decisão do dono: vigia automático (automation-69781412, a cada 15 min) que deplora com `./deploy_cubie.sh` quando a carga terminar, roda os curls de verificação e se auto-pausa.** (2026-11-02)

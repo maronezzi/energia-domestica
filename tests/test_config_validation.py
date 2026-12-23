@@ -72,7 +72,7 @@ class TestConfigValidation(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         # save_config grava os defaults mesclados: o que não pode acontecer
         # é o valor ruim chegar ao disco
-        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.956)
+        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.985)
         # o dashboard inteiro segue vivo (antes: 500 permanente)
         self.assertEqual(self.client.get("/api/today").status_code, 200)
         self.assertEqual(self.client.get("/api/status").status_code, 200)
@@ -87,7 +87,7 @@ class TestConfigValidation(unittest.TestCase):
         for bad in (None, "caro", -5.0):
             r = self.client.post("/api/config", json={"kwh_cost": bad})
             self.assertEqual(r.status_code, 400, f"kwh_cost={bad!r} deveria ser 400")
-        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.956)
+        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.985)
 
     def test_valid_cost_accepted(self):
         r = self.client.post("/api/config", json={"kwh_cost": 0.956})
@@ -110,13 +110,26 @@ class TestConfigValidation(unittest.TestCase):
             self.client.post("/api/config", json={"car_tank_l": 48}).status_code, 200
         )
 
+    def test_billing_cycle_and_fase2_validation(self):
+        for bad in (0, 32, -5, 9.5, True, "9"):
+            r = self.client.post("/api/config", json={"billing_cycle_day": bad})
+            self.assertEqual(r.status_code, 400, f"billing_cycle_day={bad!r} deveria ser 400")
+        for bad in (-0.1, 10.5, True, "1.9"):
+            r = self.client.post("/api/config", json={"fase2_factor": bad})
+            self.assertEqual(r.status_code, 400, f"fase2_factor={bad!r} deveria ser 400")
+        r = self.client.post("/api/config", json={"billing_cycle_day": 15, "fase2_factor": 1.5})
+        self.assertEqual(r.status_code, 200)
+        cfg = self.dash.load_config()
+        self.assertEqual(cfg["billing_cycle_day"], 15)
+        self.assertAlmostEqual(cfg["fase2_factor"], 1.5)
+
     def test_all_or_nothing(self):
         # um campo válido + um inválido: nada é salvo
         r = self.client.post(
             "/api/config", json={"kwh_cost": 0.9, "car_tank_l": -1}
         )
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.956)
+        self.assertEqual(_cfg_on_disk(self.dash).get("kwh_cost"), 0.985)
 
     # ── /api/monthly e /api/daily-history ────────────────────────
 

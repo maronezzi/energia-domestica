@@ -11,6 +11,7 @@ RestartSec=10
 # root: para/religa as units pesadas (ollama) e lê /sys sem prós e contras;
 # os alertas de tela vão ao usuário logado via /run/user/UID/bus.
 User=root
+Environment=PYTHONUNBUFFERED=1
 Environment=GUARDA_BOARD_URL=http://192.168.18.133:8050/api/status
 Environment=GUARDA_TOKEN_FILE=/etc/guarda/token
 Environment=GUARDA_CHAT=71802842

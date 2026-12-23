@@ -24,8 +24,10 @@ A cópia viva fica em /usr/local/bin/guarda_energia.py no PC, instalada
 pelo dono (sudo — ver deploy/guarda-energia.service).
 """
 
+import glob
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -35,7 +37,20 @@ import urllib.parse
 # ─── Config (env sobrepõe; mesmos valores no .service) ──────────
 BOARD_URL = os.environ.get("GUARDA_BOARD_URL",
                            "http://192.168.18.133:8050/api/status")
+SENTINEL_URL = os.environ.get(
+    "GUARDA_SENTINEL_URL",
+    BOARD_URL.replace("/api/status", "/api/outages/sentinel")
+    if "/api/status" in BOARD_URL
+    else BOARD_URL.rstrip("/") + "/api/outages/sentinel",
+)
 BOARD_TIMEOUT_S = 3
+SENTINEL_TIMEOUT_S = 5
+SENTINEL_SYNC_INTERVAL_S = 300   # heartbeat a cada 5 min com a placa no ar
+MONITOR_GAP_RESET_S = 300        # lacuna >5 min (PC dormiu/desligou) reinicia janela contínua
+HOST_NAME = os.environ.get("GUARDA_HOST") or socket.gethostname()
+UPOWER_VOLTAGE_GLOB = os.environ.get(
+    "GUARDA_UPOWER_GLOB", "/var/lib/upower/history-voltage-*.dat"
+)
 AC_ONLINE_PATH = os.environ.get("GUARDA_AC",
                                 "/sys/class/power_supply/ADP1/online")
 BATT_CAPACITY_PATH = os.environ.get("GUARDA_BATT",
@@ -89,6 +104,10 @@ def fmt_dur(seconds: float) -> str:
     return f"{h}h {m % 60}min"
 
 
+def _iso_local(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ts))
+
+
 # ─── Máquina de estados (pura — testável sem I/O) ───────────────
 DEBOUNCE = DEBOUNCE_TICKS
 
@@ -99,7 +118,8 @@ class GuardaState:
     {"event": "nada" | "queda_confirmada" | "bateria_so" | "bateria_fraca"
               | "recuperou",
      "notify": str|None, "telegram": str|None,
-     "stop_units": bool, "start_units": bool}
+     "stop_units": bool, "start_units": bool,
+     "sync_sentinel": bool}
     """
 
     def __init__(self, state: dict | None = None):
@@ -107,25 +127,53 @@ class GuardaState:
         self.queda_start = s.get("queda_start")             # epoch | None
         self.battery_only_warned = s.get("battery_only_warned", False)
         self.low_batt_warned = s.get("low_batt_warned", False)
+        self.monitor_since = s.get("monitor_since")         # epoch | None
+        self.last_tick = s.get("last_tick")                 # epoch | None
+        self.pending_outages = list(s.get("pending_outages") or [])
         self.ac_bad = 0
         self.ac_good = 0
         self.board_bad = 0
+        self.prev_board_up: bool | None = None
+        self.last_sync_at: float = 0.0
 
     def to_dict(self) -> dict:
         return {
             "queda_start": self.queda_start,
             "battery_only_warned": self.battery_only_warned,
             "low_batt_warned": self.low_batt_warned,
+            "monitor_since": self.monitor_since,
+            "last_tick": self.last_tick,
+            "pending_outages": self.pending_outages,
         }
 
     @classmethod
     def from_dict(cls, state):
         return cls(state)
 
+    def _should_sync(self, board_up: bool, board_just_returned: bool, now: float) -> bool:
+        if not board_up or self.queda_start is not None:
+            return False
+        if self.pending_outages or board_just_returned:
+            return True
+        return (now - self.last_sync_at) >= SENTINEL_SYNC_INTERVAL_S
+
     def on_tick(self, ac_online: bool | None, board_up: bool,
                 batt_pct: int | None, now: float) -> dict:
         a = {"event": "nada", "notify": None, "telegram": None,
-             "stop_units": False, "start_units": False}
+             "stop_units": False, "start_units": False,
+             "sync_sentinel": False}
+        if ac_online is not None:
+            if (
+                self.monitor_since is None
+                or self.last_tick is None
+                or (now - self.last_tick) > MONITOR_GAP_RESET_S
+            ):
+                self.monitor_since = now
+            self.last_tick = now
+
+        board_just_returned = (self.prev_board_up is False and board_up is True)
+        self.prev_board_up = board_up
+
         if ac_online is False:
             self.ac_bad += 1
             self.ac_good = 0
@@ -144,8 +192,13 @@ class GuardaState:
 
         # ── recuperação: carregador de volta por 2 ticks ──
         if em_queda and self.ac_good >= DEBOUNCE:
-            dur = now - (self.queda_start or now)
+            start_ts = self.queda_start or now
+            dur = now - start_ts
             b = f"{batt_pct}%" if batt_pct is not None else "—"
+            self.pending_outages.append({
+                "start_time": _iso_local(start_ts),
+                "end_time": _iso_local(now),
+            })
             a.update(
                 event="recuperou",
                 notify=(f"🔌 Energia VOLTOU — fora por {fmt_dur(dur)} "
@@ -157,6 +210,7 @@ class GuardaState:
             self.queda_start = None
             self.low_batt_warned = False
             self.battery_only_warned = False
+            a["sync_sentinel"] = self._should_sync(board_up, board_just_returned, now)
             return a
 
         # ── abertura ──
@@ -182,6 +236,7 @@ class GuardaState:
                             f"foi você, a energia caiu NESTE circuito "
                             f"(a placa segue no ar)."),
                 )
+                a["sync_sentinel"] = self._should_sync(board_up, board_just_returned, now)
                 return a
 
         # ── em queda: bateria acabando ──
@@ -195,6 +250,8 @@ class GuardaState:
                           f"encerrando; a casa segue sem luz."),
             )
             return a
+
+        a["sync_sentinel"] = self._should_sync(board_up, board_just_returned, now)
         return a
 
 
@@ -333,6 +390,111 @@ def save_state(state: dict) -> None:
         pass
 
 
+def upower_discharge_windows(
+    since_ts: float | None,
+    pattern: str = UPOWER_VOLTAGE_GLOB,
+) -> list[dict]:
+    """Lê episódios fechados de `discharging` no histórico do UPower desde `since_ts`.
+
+    O UPower escuta eventos udev do kernel em tempo real e captura até micro-piscadas
+    de 1–2 segundos que passam entre os ticks de 15s da guarda. Cada episódio vai
+    marcado com `match_boot_only=True` para que a placa só o use se ELA TAMBÉM tiver
+    reiniciado naquele instante (evita falso positivo quando o notebook é desplugado).
+    """
+    if since_ts is None:
+        return []
+    cutoff = since_ts - 60.0
+    windows: list[tuple[float, float]] = []
+    for path in sorted(glob.glob(pattern)):
+        if "generic_id" in os.path.basename(path):
+            continue
+        entries: list[tuple[float, str]] = []
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for ln in f:
+                    parts = ln.strip().split("\t")
+                    if len(parts) < 3:
+                        continue
+                    try:
+                        ts = float(parts[0])
+                        volt = float(parts[1].replace(",", "."))
+                    except ValueError:
+                        continue
+                    if ts < cutoff or volt < 5.0:
+                        continue
+                    entries.append((ts, parts[2].strip().lower()))
+        except OSError:
+            continue
+        entries.sort(key=lambda x: x[0])
+        ep_start: float | None = None
+        for ts, state in entries:
+            if state == "discharging":
+                if ep_start is None:
+                    ep_start = ts
+            elif state in ("fully-charged", "charging", "pending-charge"):
+                if ep_start is not None:
+                    windows.append((ep_start, max(ep_start + 1.0, ts)))
+                    ep_start = None
+    windows.sort(key=lambda x: x[0])
+    return [
+        {
+            "start_time": _iso_local(s),
+            "end_time": _iso_local(e),
+            "match_boot_only": True,
+        }
+        for s, e in windows[-20:]
+    ]
+
+
+def report_sentinel(
+    gs: GuardaState,
+    ac: bool | None,
+    batt: int | None,
+    now: float | None = None,
+    url: str = SENTINEL_URL,
+    timeout: int = SENTINEL_TIMEOUT_S,
+) -> dict | None:
+    """Envia janela de monitoramento AC e quedas confirmadas para a placa."""
+    now = now if now is not None else time.time()
+    outages = list(gs.pending_outages)
+    # Complementa com micro-piscadas (<30s) capturadas em tempo real pelo UPower,
+    # evitando duplicar quedas longas já presentes em pending_outages.
+    for blip in upower_discharge_windows(gs.monitor_since):
+        bs = blip["start_time"]
+        be = blip["end_time"]
+        if any(
+            not (be < o["start_time"] or bs > o["end_time"])
+            for o in outages
+        ):
+            continue
+        outages.append(blip)
+    payload = {
+        "host": HOST_NAME,
+        "now": _iso_local(now),
+        "monitor_since": _iso_local(gs.monitor_since) if gs.monitor_since else None,
+        "ac_online": ac,
+        "battery_pct": batt,
+        "outages": outages,
+    }
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status == 200:
+                resp = json.loads(r.read().decode("utf-8") or "{}")
+                gs.pending_outages.clear()
+                gs.last_sync_at = now
+                return resp
+    except Exception:
+        return None
+    return None
+
+
 # ─── Loop principal ─────────────────────────────────────────────
 def _tick(gs: GuardaState, force_outage: bool) -> dict:
     ac = ac_online()
@@ -342,24 +504,31 @@ def _tick(gs: GuardaState, force_outage: bool) -> dict:
     up = False if force_outage else board_up()
     if ac is None and not force_outage:
         # máquina sem sinal de fonte: nada a julgar
-        print("guarda: sem leitura de fonte (AC) — tick ignorado")
+        print("guarda: sem leitura de fonte (AC) — tick ignorado", flush=True)
         return {"event": "nada", "notify": None, "telegram": None,
-                "stop_units": False, "start_units": False}
+                "stop_units": False, "start_units": False,
+                "sync_sentinel": False}
     return gs.on_tick(False if force_outage else ac, up, batt, time.time())
 
 
-def run_effects(a: dict, gs: GuardaState) -> None:
+def run_effects(a: dict, gs: GuardaState, allow_sync: bool = True) -> None:
     if a.get("stop_units"):
         for line in set_units(UNITS_STOP, stop=True):
-            print(f"guarda: {line}")
+            print(f"guarda: {line}", flush=True)
     if a.get("start_units"):
         for line in set_units(UNITS_STOP, stop=False):
-            print(f"guarda: {line}")
+            print(f"guarda: {line}", flush=True)
     if a.get("notify") and notify_users(a["notify"]):
-        print(f"guarda: alerta na tela enviado")
+        print("guarda: alerta na tela enviado", flush=True)
     if a.get("telegram"):
         ok = send_telegram(a["telegram"])
-        print(f"guarda: telegram {'enviado' if ok else 'FALHOU (sem internet/token?)'}")
+        print(f"guarda: telegram {'enviado' if ok else 'FALHOU (sem internet/token?)'}", flush=True)
+    if allow_sync and a.get("sync_sentinel"):
+        resp = report_sentinel(gs, ac_online(), battery_pct())
+        if resp is not None:
+            rec = resp.get("reconciled") or {}
+            if any(rec.values()):
+                print(f"guarda: sentinela sincronizado com a placa — {rec}", flush=True)
 
 
 def main(argv: list[str]) -> int:
@@ -391,7 +560,7 @@ def main(argv: list[str]) -> int:
                 a["telegram"] = "🧪 TESTE (ignore) — " + a["telegram"]
             a["stop_units"] = False
             a["start_units"] = False
-            run_effects(a, gs)
+            run_effects(a, gs, allow_sync=False)
             return 0
         run_effects(a, gs)
         if a.get("event") in ("queda_confirmada",):

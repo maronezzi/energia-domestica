@@ -146,7 +146,7 @@
         .ev-plan-title{font-size:.75rem;color:var(--dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.6rem}
         .ev-plan-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem}
         .ev-plan-item{background:rgba(0,0,0,.2);border-radius:8px;padding:.6rem;text-align:center}
-        .ev-plan-val{font-size:1.2rem;font-weight:700;color:var(--accent)}
+        .ev-plan-val{font-size:1.05rem;font-weight:700;color:var(--accent);white-space:nowrap}
         .ev-plan-lbl{font-size:.6rem;color:var(--dim);text-transform:uppercase;margin-top:.1rem}
         .ev-bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:0.8rem;margin-bottom:1rem}
         .ev-target-section,.ev-plan{padding:0.8rem;margin-bottom:0}
@@ -174,6 +174,31 @@
         .ev-alert.show{display:block}
         .ev-alert.error{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);color:var(--danger)}
         .ev-alert.success{background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.3);color:var(--ok)}
+
+        /* Faixa de recomendação de carga (estudos LFP) no Dashboard */
+        .bat-advice{display:none;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:.75rem 1.1rem;border-radius:12px;margin-bottom:1rem;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent)}
+        .bat-advice.carregar{border-left-color:var(--accent)}
+        .bat-advice.atencao{border-left-color:var(--warn)}
+        .bat-advice.carregando{border-left-color:var(--accent2)}
+        .bat-advice.ok{border-left-color:var(--ok)}
+        .bat-advice-left{display:flex;align-items:center;gap:.8rem;min-width:0;flex:1}
+        .bat-advice-ico{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:1.05rem;flex:0 0 auto;background:rgba(0,212,170,.12)}
+        .bat-advice.atencao .bat-advice-ico{background:rgba(245,158,11,.14)}
+        .bat-advice.carregando .bat-advice-ico{background:rgba(59,130,246,.14)}
+        .bat-advice.ok .bat-advice-ico{background:rgba(34,197,94,.12)}
+        .bat-advice-body{min-width:0;flex:1}
+        .bat-advice-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+        .bat-advice-tag{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:.12rem .45rem;border-radius:5px;background:rgba(255,255,255,.06);color:var(--dim)}
+        .bat-advice-title{font-size:.9rem;font-weight:700;color:var(--text)}
+        .bat-advice.carregar .bat-advice-title{color:var(--accent)}
+        .bat-advice.atencao .bat-advice-title{color:var(--warn)}
+        .bat-advice.carregando .bat-advice-title{color:var(--accent2)}
+        .bat-advice.ok .bat-advice-title{color:var(--ok)}
+        .bat-advice-msg{font-size:.8rem;color:var(--dim);line-height:1.35;margin-top:.15rem}
+        .bat-advice-right{display:flex;align-items:center;gap:.75rem;flex:0 0 auto;flex-wrap:wrap}
+        .bat-advice-ref{font-size:.72rem;color:var(--dim);padding:.25rem .55rem;border-radius:6px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.05)}
+        .bat-advice-link{font-size:.75rem;font-weight:600;color:var(--accent);background:transparent;border:1px solid rgba(0,212,170,.28);border-radius:7px;padding:.3rem .65rem;cursor:pointer;transition:all .2s;white-space:nowrap}
+        .bat-advice-link:hover{background:rgba(0,212,170,.12);border-color:var(--accent)}
 
         /* Breaker info */
         .ev-breaker{display:flex;gap:1rem;padding-top:1rem;border-top:1px solid rgba(255,255,255,.05)}
@@ -243,13 +268,12 @@
         .chart-box canvas{max-width:100%}
 
         /* History */
-        .history-bar{display:flex;gap:1rem;align-items:center;margin-bottom:1.5rem;flex-wrap:wrap}
-        .month-nav{display:flex;gap:.3rem}
-        .month-nav button{background:var(--card);border:1px solid var(--border);color:var(--text);padding:.5rem .8rem;border-radius:8px;cursor:pointer;font-size:.9rem}
-        .month-nav button:hover{border-color:var(--accent)}
-        .month-display{font-size:1.1rem;font-weight:600;padding:0 1rem;min-width:180px;text-align:center}
+        .history-bar{display:flex;gap:.75rem;align-items:center;justify-content:space-between;margin-bottom:1.25rem;flex-wrap:wrap;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.65rem .9rem}
+        .history-presets{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap}
+        .history-month-ctl{display:flex;gap:.35rem;align-items:center}
+        .month-display{font-size:.95rem;font-weight:700;padding:0 .5rem;min-width:130px;text-align:center}
 
-        .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1.5rem}
+        .summary{display:grid;grid-template-columns:repeat(5,1fr);gap:1rem;margin-bottom:1.5rem}
         .sum-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1.2rem;text-align:center}
         .sum-card .big{font-size:2rem;font-weight:800;color:var(--accent)}
         .sum-card .big.cur{font-size:1.6rem}
@@ -366,6 +390,24 @@ carro —</div></div></div>
 carro —</div></div></div>
     </div>
 
+    <!-- Recomendação de carga baseada em estudos LFP / BYD Blade -->
+    <div class="bat-advice" id="batAdviceBox" role="status">
+        <div class="bat-advice-left">
+            <div class="bat-advice-ico" id="batAdviceIco">🔋</div>
+            <div class="bat-advice-body">
+                <div class="bat-advice-top">
+                    <span class="bat-advice-tag">Estudo LFP</span>
+                    <span class="bat-advice-title" id="batAdviceTitle">—</span>
+                </div>
+                <div class="bat-advice-msg" id="batAdviceMsg"></div>
+            </div>
+        </div>
+        <div class="bat-advice-right">
+            <span class="bat-advice-ref" id="batAdviceRef"></span>
+            <button type="button" class="bat-advice-link" onclick="showTab('byd')">Saúde LFP →</button>
+        </div>
+    </div>
+
     <div class="ev-cards-row">
     <!-- ═══ STATUS DO CARREGAMENTO ═══ -->
     <div class="card ev-card">
@@ -454,6 +496,9 @@ carro —</div></div></div>
         </div>
 
         <!-- Idle progress -->
+        <div class="ev-idle" id="csStabilizing" role="status" hidden>
+            Bateria em 100% — aguardando estabilização do consumo.
+        </div>
         <div class="ev-idle" id="csIdleProgress" style="display:none">
             <div class="ev-idle-text">⏳ Confirmando carga completa... <span id="csIdleCountdown">120</span>s</div>
             <div class="ev-idle-bar"><div class="ev-idle-fill" id="csIdleFill"></div></div>
@@ -596,16 +641,27 @@ carro —</div></div></div>
 <!-- ═══ HISTÓRICO ═══ -->
 <div id="tab-history" class="tab-content">
     <div class="history-bar">
-        <div class="month-nav"><button onclick="chgMonth(-1)">◀</button></div>
-        <div class="month-display" id="monthDisp">—</div>
-        <div class="month-nav"><button onclick="chgMonth(1)">▶</button><button onclick="goToday()" style="margin-left:.3rem">Hoje</button></div>
+        <div class="history-presets" role="group" aria-label="Período do histórico">
+            <button class="soc-preset active" data-hperiod="month" id="hPeriodCycleBtn" onclick="setHistoryPeriod('month')">Ciclo</button>
+            <button class="soc-preset" data-hperiod="7" onclick="setHistoryPeriod(7)">7d</button>
+            <button class="soc-preset" data-hperiod="15" onclick="setHistoryPeriod(15)">15d</button>
+            <button class="soc-preset" data-hperiod="30" onclick="setHistoryPeriod(30)">30d</button>
+            <button class="soc-preset" data-hperiod="90" onclick="setHistoryPeriod(90)">90d</button>
+        </div>
+        <div class="history-month-ctl" id="histMonthCtl">
+            <button class="hly-nav" id="histPrevBtn" onclick="chgMonth(-1)" title="Ciclo anterior">◀</button>
+            <div class="month-display" id="monthDisp">—</div>
+            <button class="hly-nav" id="histNextBtn" onclick="chgMonth(1)" title="Próximo ciclo">▶</button>
+            <button class="hly-nav" id="histTodayBtn" onclick="goToday()" title="Ciclo atual">Hoje</button>
+        </div>
     </div>
 
     <div class="summary">
-        <div class="sum-card"><div class="big" id="hKwh">—</div><div class="lbl">kWh Consumidos</div><div class="sub">no mês</div></div>
+        <div class="sum-card"><div class="big" id="hKwh">—</div><div class="lbl">kWh Consumidos</div><div class="sub" id="hKwhSub">no ciclo</div></div>
         <div class="sum-card"><div class="big cur" id="hCost">—</div><div class="lbl" title="Casa (fase 1) + carro (disjuntor) × tarifa">Custo Total</div><div class="sub" id="hCostKwh">—</div></div>
-        <div class="sum-card"><div class="big" id="hDays">—</div><div class="lbl">Dias</div></div>
+        <div class="sum-card"><div class="big" id="hDays">—</div><div class="lbl">Dias</div><div class="sub" id="hDaysSub">—</div></div>
         <div class="sum-card"><div class="big" id="hAvg">—</div><div class="lbl">Média/Dia</div><div class="sub" id="hAvgCost">—</div></div>
+        <div class="sum-card"><div class="big cur" id="hForecast" style="color:var(--warn)">—</div><div class="lbl" title="Projeção probabilística até o fim do ciclo">Previsão Ciclo</div><div class="sub" id="hForecastSub">—</div></div>
     </div>
 
     <!-- Daily bar chart -->
@@ -847,6 +903,34 @@ carro —</div></div></div>
         </div>
 
         <div class="card" style="margin-top:1rem">
+            <h2>🔋 Saúde da Bateria (LFP) <span class="badge badge-blue" id="batSaudeBadge">—</span></h2>
+            <div class="charge-summary" style="margin:.6rem 0">
+                <div class="cs-card">
+                    <div class="cs-card-lbl">Recomendação agora</div>
+                    <div class="cs-card-val" style="font-size:1.05rem;white-space:normal" id="batRecTitulo">—</div>
+                    <div class="cs-card-lbl" id="batRecSub" style="margin-top:.2rem;white-space:normal">—</div>
+                </div>
+                <div class="cs-card">
+                    <div class="cs-card-lbl" title="Horas com o carro estacionado em SOC ≥ 95% nos últimos 7 dias">Parado ≥ 95% (7d)</div>
+                    <div class="cs-card-val" id="batAlto7d">—</div>
+                    <div class="cs-card-lbl" id="batAltoAtual" style="margin-top:.2rem">—</div>
+                </div>
+                <div class="cs-card">
+                    <div class="cs-card-lbl" title="Manual BYD Blade: 100% semanal para balancear células LFP">Última calibração 100%</div>
+                    <div class="cs-card-val" id="batCalib100">—</div>
+                    <div class="cs-card-lbl" id="batCalibProf" style="margin-top:.2rem">—</div>
+                </div>
+                <div class="cs-card">
+                    <div class="cs-card-lbl" title="Capacidade útil estimada cruzando kWh da tomada com ΔSOC real">Capacidade útil (SoH)</div>
+                    <div class="cs-card-val" id="batSohCap">—</div>
+                    <div class="cs-card-lbl" id="batSohSub" style="margin-top:.2rem">—</div>
+                </div>
+            </div>
+            <div id="batAlertaCheio" style="display:none;color:var(--warn);font-size:.85rem;margin:.5rem 0"></div>
+            <div id="batEstudoNota" style="color:var(--dim);font-size:.8rem;margin-top:.4rem">—</div>
+        </div>
+
+        <div class="card" style="margin-top:1rem">
             <h2>⛽ Combustível</h2>
             <div class="charge-summary" style="margin:.6rem 0">
                 <div class="cs-card"><div class="cs-card-lbl">Tanque</div><div class="cs-card-val" id="fuelTankPct">—</div></div>
@@ -979,18 +1063,56 @@ carro —</div></div></div>
     </div>
 
     <div class="table-card">
-        <h3>🕯️ Apagões e Eventos de Tensão</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+            <h3 style="margin:0">🕯️ Apagões e Eventos de Tensão</h3>
+            <span id="sentinelBadge" style="font-size:.78rem;color:var(--dim)">💻 PC sentinela: aguardando…</span>
+        </div>
+        <div id="outageEditBox" style="display:none;background:rgba(15,23,42,.55);border:1px solid var(--border);border-radius:10px;padding:.85rem 1rem;margin-bottom:1rem">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem">
+                <b style="font-size:.88rem">✏️ Ajustar evento #<span id="oeId"></span></b>
+                <button class="hly-nav" onclick="closeOutageEdit()" title="Fechar">✕</button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.6rem;margin-bottom:.7rem">
+                <label style="font-size:.75rem;color:var(--dim);display:flex;flex-direction:column;gap:.25rem">
+                    Tipo
+                    <select id="oeKind" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.4rem">
+                        <option value="apagao">🕯️ Apagão</option>
+                        <option value="lacuna">🕳️ Sem monitoramento (placa fora)</option>
+                        <option value="subtensao">⬇ Tensão baixa</option>
+                        <option value="sobretensao">⬆ Tensão alta</option>
+                    </select>
+                </label>
+                <label style="font-size:.75rem;color:var(--dim);display:flex;flex-direction:column;gap:.25rem">
+                    Início
+                    <input id="oeStart" type="datetime-local" step="1" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.4rem">
+                </label>
+                <label style="font-size:.75rem;color:var(--dim);display:flex;flex-direction:column;gap:.25rem">
+                    Fim
+                    <input id="oeEnd" type="datetime-local" step="1" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.4rem">
+                </label>
+                <label style="font-size:.75rem;color:var(--dim);display:flex;flex-direction:column;gap:.25rem">
+                    Observação
+                    <input id="oeNote" type="text" placeholder="Ex.: placa desligada, casa com energia" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.4rem">
+                </label>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:center">
+                <button class="btn-save" style="padding:.4rem .85rem;font-size:.82rem" onclick="saveOutageEdit()">💾 Salvar ajuste</button>
+                <button class="hly-nav" style="padding:.4rem .75rem;font-size:.8rem" onclick="markOutageAsLacuna()" title="Reclassifica como 'Sem monitoramento' (remove da conta de apagões)">🕳️ Não foi apagão (placa fora)</button>
+                <button class="hly-nav" style="padding:.4rem .75rem;font-size:.8rem;color:var(--danger);border-color:rgba(239,68,68,.35)" onclick="deleteOutageEdit()">🗑️ Excluir</button>
+                <button class="hly-nav" style="padding:.4rem .75rem;font-size:.8rem" onclick="closeOutageEdit()">Cancelar</button>
+            </div>
+        </div>
         <div class="table-wrap">
             <table class="data-table">
-                <thead><tr><th>Início</th><th>Duração</th><th>Fim</th><th>Tipo</th><th class="num">Tensão mín</th><th class="num">Tensão máx</th><th>Registro</th></tr></thead>
-                <tbody id="outageTbody"><tr><td colspan="7" style="text-align:center;color:var(--dim);padding:2rem">Carregando...</td></tr></tbody>
+                <thead><tr><th>Início</th><th>Duração</th><th>Fim</th><th>Tipo</th><th class="num">Tensão mín</th><th class="num">Tensão máx</th><th>Registro</th><th></th></tr></thead>
+                <tbody id="outageTbody"><tr><td colspan="8" style="text-align:center;color:var(--dim);padding:2rem">Carregando...</td></tr></tbody>
             </table>
         </div>
         <div style="font-size:.75rem;color:var(--dim);margin-top:.6rem">
-            🕯️ <b>Apagão</b> = a energia acabou de verdade (a placa reiniciou junto — mesma fonte). Início e fim são estimativas com precisão de ~1 min: início = última leitura com energia, fim = boot da placa.
+            🕯️ <b>Apagão</b> = a energia acabou de verdade (confirmado pelo <b>PC sentinela</b> com bateria ou, sem ele, estimado pelo boot da placa).
+            💻 <b>PC sentinela</b> = o computador na tomada com bateria cruza o status da rede elétrica: se a placa ficar fora enquanto o PC seguiu na tomada, o evento é reclassificado automaticamente como <i>Sem monitoramento</i>; se houve queda real, o horário do apagão usa a janela exata do PC.
             ⬇⬆ <b>Tensão baixa/alta</b> = mediu tensão fora da faixa com a placa viva (rede fraca/oscilando) — <b>eventos ao vivo ficam na fase da casa</b>; o disjuntor do carro reporta tensão em ~1 de cada 5 polls (DPS 6 falhando), então o carro tem analisador diário (gráfico acima), não eventos ao vivo.
-            🕳️ <b>Sem monitoramento</b> = não houve leituras e não há prova do motivo (pode ser energia, Wi-Fi ou o próprio serviço — a energia NÃO é afirmada).
-            Wi-Fi do medidor cair <b>não</b> vira apagão — sem leitura não há registro falso.
+            🕳️ <b>Sem monitoramento</b> = a placa ficou sem leituras (desligada, Wi-Fi ou serviço) sem prova de falta de energia — não entra na conta de apagões.
         </div>
     </div>
 </div>
@@ -1003,6 +1125,14 @@ carro —</div></div></div>
         <div class="s-row"><div class="s-label"><div>Custo atual</div></div><div class="s-input"><span style="color:var(--dim)">R$</span><input id="kwhDisplay" readonly style="background:transparent;border:none;color:var(--accent);font-weight:700"></div></div>
         <div style="margin-top:1rem"><button class="btn-save" onclick="saveKwh()">💾 Salvar</button></div>
         <div class="alert ok" id="settingsOk" style="display:none">✅ Salvo!</div>
+    </div>
+    <div class="settings">
+        <h3>📅 Ciclo de Faturamento (Fatura de Energia)</h3>
+        <div class="s-row"><div class="s-label"><div>Ciclo atual</div><div class="desc">Período usado no Histórico e na Previsão de Ciclo</div></div><div class="s-input"><input id="cycleCurrentDisplay" readonly style="background:transparent;border:none;color:var(--accent);font-weight:700;width:230px;text-align:right"></div></div>
+        <div class="s-row"><div class="s-label"><div>Dia de leitura / fechamento</div><div class="desc">Dia do mês em que inicia o ciclo da fatura (1 = mês calendário; ex: 9 = dia 09 ao dia 08)</div></div><div class="s-input"><span style="color:var(--dim)">Dia</span><input type="number" id="billingCycleDayInput" min="1" max="31" step="1" oninput="previewBillingCycle()"></div></div>
+        <div class="s-row"><div class="s-label"><div>Fator Fase 2 (previsão)</div><div class="desc">Razão estimada da Fase 2 não medida sobre a Fase 1 (0 desativa)</div></div><div class="s-input"><input type="text" id="fase2FactorInput" inputmode="decimal" pattern="[0-9]*[.,]?[0-9]{0,2}" min="0"><span style="color:var(--dim)">×</span></div></div>
+        <div style="margin-top:1rem"><button class="btn-save" onclick="saveBillingCycle()">💾 Salvar</button></div>
+        <div class="alert ok" id="cycleOk" style="display:none">✅ Salvo!</div>
     </div>
     <div class="settings">
         <h3>⛽ Combustível (BYD híbrido)</h3>
@@ -1034,6 +1164,7 @@ function showTab(n) {
     if (n === 'history') loadHistory();
     if (n === 'byd') loadByd();
     if (n === 'rede') loadRede();
+    if (n === 'settings') { loadBillingConfig(); loadFuelConfig(); }
 }
 const MES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
@@ -1241,7 +1372,10 @@ function updateUI(data, td) {
     const statusText = document.getElementById('carStatusText');
     if (statusBadge && statusText) {
         statusBadge.className = 'ev-status-badge';
-        if (c.charging && c.state === 'completing') {
+        if (isStabilizing(c)) {
+            statusBadge.classList.add('completing');
+            statusText.textContent = 'BATERIA EM 100%';
+        } else if (c.charging && c.state === 'completing') {
             statusBadge.classList.add('completing');
             statusText.textContent = 'FINALIZANDO';
         } else if (c.charging) {
@@ -1288,7 +1422,14 @@ async function refreshChargeState() {
     } catch(e) { console.error('charge/state error', e); }
 }
 
+// A API só envia byd_soc quando a telemetria está atualizada.
+// Durante picos breves o estado pode voltar a charging.
+function isStabilizing(c) {
+    return c.charging && c.byd_soc === 100;
+}
+
 function updateChargeSession(c) {
+    document.getElementById('csStabilizing').hidden = !isStabilizing(c);
     const idleProg = document.getElementById('csIdleProgress');
     const bydSoc = (typeof c.byd_soc === 'number') ? c.byd_soc : null;
 
@@ -1340,6 +1481,11 @@ function updateChargeSession(c) {
 
     // Timer
     const timer = document.getElementById('chargeTimer');
+    if (isStabilizing(c)) {
+        if (timer) timer.style.display = 'none';
+        if (idleProg) idleProg.style.display = 'none';
+        return;
+    }
     const disp = document.getElementById('timerDisplay');
     if (timer && disp) {
         if (c.state === 'completing') {
@@ -1398,6 +1544,10 @@ function updateTimer(isCharging, powerW, targetPower, targetSoc, currentSoc, bat
 
     const c = lastCharge || {};
 
+    if (isStabilizing(c)) {
+        timer.style.display = 'none';
+        return;
+    }
     if (!isCharging) {
         // Disjuntor desligado — sem "COMPLETO" por estimativa de SOC:
         // mostra só a projeção para a meta quando falta carga.
@@ -1626,23 +1776,73 @@ async function setBreaker(on) {
 }
 
 // ─── HISTORY ───
+let histPeriod = 'month';
+
+function setHistoryPeriod(key) {
+    histPeriod = key;
+    document.querySelectorAll('[data-hperiod]').forEach(b => {
+        b.classList.toggle('active', b.dataset.hperiod === String(key));
+    });
+    const ctl = document.getElementById('histMonthCtl');
+    if (ctl) ctl.style.display = (key === 'month') ? 'flex' : 'none';
+    loadHistory();
+}
+
 async function loadHistory() {
-    if (!curYear) { const n = new Date(); curYear = n.getFullYear(); curMonth = n.getMonth()+1; }
+    const n = new Date();
+    if (!curYear) { curYear = n.getFullYear(); curMonth = n.getMonth() + 1; }
+    const isCurrentMonth = (curYear === n.getFullYear() && curMonth === n.getMonth() + 1);
     document.getElementById('monthDisp').textContent = `${MES[curMonth-1]} ${curYear}`;
+    const nextBtn = document.getElementById('histNextBtn');
+    const todayBtn = document.getElementById('histTodayBtn');
+    if (nextBtn) nextBtn.disabled = isCurrentMonth;
+    if (todayBtn) todayBtn.classList.toggle('live', isCurrentMonth);
+
     try {
-        const [monthly, daily] = await Promise.all([
-            fetch(`/api/monthly?year=${curYear}&month=${curMonth}`),
-            fetch(`/api/daily-history?year=${curYear}&month=${curMonth}`),
-        ]);
-        if (!monthly.ok || !daily.ok) throw new Error(`HTTP ${monthly.status}/${daily.status}`);
-        const mData = await monthly.json(), dData = await daily.json();
-        renderSummary(mData);
-        renderDailyChart(dData.days);
-        renderTable(dData.days);
+        if (histPeriod === 'month') {
+            const [monthly, daily, forecastResp] = await Promise.all([
+                fetch(`/api/monthly?year=${curYear}&month=${curMonth}`),
+                fetch(`/api/daily-history?year=${curYear}&month=${curMonth}`),
+                fetch(`/api/forecast?year=${curYear}&month=${curMonth}`),
+            ]);
+            if (!monthly.ok || !daily.ok) throw new Error(`HTTP ${monthly.status}/${daily.status}`);
+            const mData = await monthly.json(), dData = await daily.json();
+            const fData = forecastResp.ok ? await forecastResp.json() : null;
+            const mdEl = document.getElementById('monthDisp');
+            if (mdEl && mData.billing_cycle_day > 1 && mData.cycle_start && mData.cycle_end) {
+                const fmtBR = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+                mdEl.textContent = `${fmtBR(mData.cycle_start)} → ${fmtBR(mData.cycle_end)}`;
+                mdEl.title = `Ciclo de faturamento (${mData.cycle_start.split('-').reverse().join('/')} a ${mData.cycle_end.split('-').reverse().join('/')})`;
+            } else if (mdEl) {
+                mdEl.textContent = `${MES[curMonth-1]} ${curYear}`;
+                mdEl.title = '';
+            }
+            const cBtn = document.getElementById('hPeriodCycleBtn');
+            if (cBtn && mData.billing_cycle_day != null) {
+                cBtn.textContent = mData.billing_cycle_day > 1 ? 'Ciclo' : 'Mês';
+            }
+            renderSummary(mData, { mode: 'month', year: curYear, month: curMonth, isCurrentMonth, forecast: fData });
+            renderDailyChart(dData.days);
+            renderTable(dData.days);
+        } else {
+            const days = Number(histPeriod) || 30;
+            const daily = await fetch(`/api/daily-history?days=${days}`);
+            if (!daily.ok) throw new Error(`HTTP ${daily.status}`);
+            const dData = await daily.json();
+            const rows = dData.days || [];
+            const totalKwh = rows.reduce((acc, r) => acc + (r.consumed_kwh || 0) + (r.breaker_kwh || 0), 0);
+            const totalCost = rows.reduce((acc, r) => acc + (r.cost || 0) + (r.breaker_cost || 0), 0);
+            renderSummary(
+                { total_kwh: totalKwh, total_cost: totalCost, daily: rows },
+                { mode: 'days', days }
+            );
+            renderDailyChart(rows);
+            renderTable(rows);
+        }
     } catch(e) {
         console.error('History error:', e);
         // não deixar números do mês anterior embaixo de um título novo
-        renderSummary({});
+        renderSummary({}, { mode: histPeriod === 'month' ? 'month' : 'days' });
         renderTable(null);
     }
 }
@@ -1655,15 +1855,81 @@ function chgMonth(d) {
 }
 function goToday() { const n=new Date(); curYear=n.getFullYear(); curMonth=n.getMonth()+1; loadHistory(); }
 
-function renderSummary(d) {
-    document.getElementById('hKwh').textContent = d.total_kwh?.toFixed(2) ?? '—';
-    document.getElementById('hCost').textContent = d.total_cost ? fmtR(d.total_cost) : '—';
+function renderSummary(d, meta = {}) {
+    const nDays = d.daily?.length ?? 0;
+    const totalKwh = d.total_kwh ?? null;
+    const totalCost = d.total_cost ?? null;
+
+    const fmtBR = (iso) => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+    document.getElementById('hKwh').textContent = totalKwh != null ? totalKwh.toFixed(2) : '—';
+    const kwhSub = document.getElementById('hKwhSub');
+    if (kwhSub) {
+        if (meta.mode === 'days') {
+            kwhSub.textContent = `últimos ${meta.days} dias`;
+        } else if (d.billing_cycle_day > 1 && d.cycle_start && d.cycle_end) {
+            kwhSub.textContent = `ciclo ${fmtBR(d.cycle_start)}→${fmtBR(d.cycle_end)}`;
+        } else {
+            kwhSub.textContent = 'no mês';
+        }
+    }
+    document.getElementById('hCost').textContent = totalCost != null && totalCost > 0 ? fmtR(totalCost) : (totalCost === 0 ? fmtR(0) : '—');
     document.getElementById('hCostKwh').textContent = `R$ ${kwhCost.toFixed(3)}/kWh`;
-    document.getElementById('hDays').textContent = d.daily?.length ?? '0';
-    const avg = d.daily?.length ? d.total_kwh / d.daily.length : 0;
-    document.getElementById('hAvg').textContent = avg.toFixed(2);
+    document.getElementById('hDays').textContent = nDays;
+    const daysSub = document.getElementById('hDaysSub');
+    if (daysSub) daysSub.textContent = nDays === 1 ? 'dia com dados' : 'dias com dados';
+
+    const avgKwh = nDays ? (totalKwh || 0) / nDays : 0;
+    const avgCost = nDays ? (totalCost || 0) / nDays : 0;
+    document.getElementById('hAvg').textContent = avgKwh.toFixed(2);
     // Média de custo deriva do TOTAL (casa + carro) — mesma base do Custo Total
-    document.getElementById('hAvgCost').textContent = fmtR(d.daily?.length ? d.total_cost / d.daily.length : 0) + '/dia';
+    document.getElementById('hAvgCost').textContent = fmtR(avgCost) + '/dia';
+
+    // Previsão de custo até o fim do ciclo (EWMA + dia da semana + Monte Carlo)
+    const fEl = document.getElementById('hForecast');
+    const fSub = document.getElementById('hForecastSub');
+    if (!fEl || !fSub) return;
+    const fc = meta.forecast;
+    if (meta.mode === 'month' && fc && fc.method && fc.method !== 'no_data') {
+        const fmtBR = (iso) => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+        const span = (fc.cycle_start && fc.cycle_end) ? `${fmtBR(fc.cycle_start)}→${fmtBR(fc.cycle_end)}` : '';
+        const f2Txt = fc.fase2_factor > 0 ? ` + Fase 2 est. ~${fc.fase2_expected_kwh} kWh (${fc.fase2_factor}×)` : '';
+        if (fc.closed) {
+            fEl.textContent = fmtR(fc.p50_cost);
+            fEl.title = `Ciclo CPFL ${span} encerrado · Fase 1 ${fc.casa_expected_kwh} kWh + Carro ${fc.carro_expected_kwh} kWh${f2Txt}`;
+            fSub.textContent = `CPFL ${span} (fechado)`;
+        } else {
+            fEl.textContent = fmtR(fc.p50_cost);
+            fEl.title = `Previsão CPFL ${span} (Monte Carlo 1.500 cenários) · P50: ${fc.p50_kwh} kWh (Fase 1 ~${fc.casa_expected_kwh} + Carro ~${fc.carro_expected_kwh}${f2Txt}) · faltam ${fc.days_remaining}d`;
+            fSub.textContent = `P10–P90: ${fmtR(fc.p10_cost)} – ${fmtR(fc.p90_cost)}`;
+        }
+        return;
+    }
+    if (!nDays || totalCost == null) {
+        fEl.textContent = '—';
+        fSub.textContent = 'sem dados';
+        return;
+    }
+    if (meta.mode === 'month') {
+        const daysInMonth = new Date(meta.year, meta.month, 0).getDate();
+        if (meta.isCurrentMonth) {
+            const todayDay = new Date().getDate();
+            const remaining = Math.max(0, daysInMonth - todayDay);
+            const projectedCost = totalCost + avgCost * remaining;
+            const projectedKwh = (totalKwh || 0) + avgKwh * remaining;
+            fEl.textContent = fmtR(projectedCost);
+            fSub.textContent = remaining > 0
+                ? `~${projectedKwh.toFixed(0)} kWh · faltam ${remaining}d`
+                : 'último dia do ciclo';
+        } else {
+            fEl.textContent = fmtR(totalCost);
+            fSub.textContent = `ciclo fechado (${daysInMonth}d)`;
+        }
+    } else {
+        const projected30Cost = avgCost * 30;
+        const projected30Kwh = avgKwh * 30;
+        fEl.textContent = fmtR(projected30Cost);
+        fSub.textContent = `~${projected30Kwh.toFixed(0)} kWh · projeção 30d`;
+    }
 }
 
 function renderDailyChart(days) {
@@ -1860,6 +2126,7 @@ async function loadCharges() {
             return;
         }
         tb.innerHTML = rows.map(s => {
+            const isExt = s.source === 'external';
             const kwhRate = s.duration_seconds > 0
                 ? (s.energy_delivered_kwh / (s.duration_seconds / 3600)).toFixed(2)
                 : '—';
@@ -1874,12 +2141,22 @@ async function loadCharges() {
                 'no_charge': 'SEM CARGA',
                 'reconstructed': 'RECUPERADA',
             })[s.status] || s.status;
+            const extBadge = isExt
+                ? ' <span class="badge badge-blue" style="font-size:.65rem;padding:.1rem .35rem;vertical-align:middle" title="Recarga fora de casa detectada via BYD">EXTERNO</span>'
+                : '';
+            const energyCell = isExt
+                ? `<span title="Estimado via ΔSOC (BYD)">~${(s.energy_delivered_kwh || 0).toFixed(2)} kWh</span>`
+                : `${(s.energy_delivered_kwh || 0).toFixed(2)} kWh`;
+            const costVal = (s.total_cost || 0).toFixed(2);
+            const costCell = isExt
+                ? `R$ ${costVal} <button type="button" onclick="editSessionCost('${s.session_uuid}', ${Number(s.total_cost || 0)})" title="Editar custo da recarga externa" style="background:none;border:none;cursor:pointer;color:var(--dim);font-size:.8rem;padding:0 .15rem">✏️</button>`
+                : `R$ ${costVal}`;
             return `<tr>
-                <td>${fmtDateTime(s.start_time)}</td>
+                <td>${fmtDateTime(s.start_time)}${extBadge}</td>
                 <td class="num">${fmtDuration(s.duration_seconds)}</td>
                 <td class="num">${socCell}</td>
-                <td class="num">${(s.energy_delivered_kwh || 0).toFixed(2)} kWh</td>
-                <td class="num" style="color:var(--ok)">R$ ${(s.total_cost || 0).toFixed(2)}</td>
+                <td class="num">${energyCell}</td>
+                <td class="num" style="color:var(--ok)">${costCell}</td>
                 <td class="num">${kwhRate}</td>
                 <td><span class="status-badge ${s.status}">${statusLabel}</span></td>
             </tr>`;
@@ -1887,6 +2164,31 @@ async function loadCharges() {
     } catch (e) {
         console.error('loadCharges error:', e);
         tb.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:2rem">Erro ao carregar sessões.</td></tr>';
+    }
+}
+
+async function editSessionCost(sessionUuid, currentCost) {
+    const raw = prompt('Valor pago nesta recarga externa (R$):', Number(currentCost || 0).toFixed(2));
+    if (raw === null) return;
+    const val = parseFloat(raw.replace(',', '.').trim());
+    if (isNaN(val) || val < 0 || val > 10000) {
+        alert('Informe um valor válido entre 0 e 10000.');
+        return;
+    }
+    try {
+        const r = await fetch(`/api/charge/sessions/${encodeURIComponent(sessionUuid)}/cost`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ total_cost: val }),
+        });
+        if (!r.ok) {
+            const err = await r.json().catch(() => ({}));
+            alert(err.detail || 'Erro ao salvar custo.');
+            return;
+        }
+        loadCharges();
+    } catch (e) {
+        alert('Erro de rede ao salvar custo.');
     }
 }
 
@@ -1939,6 +2241,7 @@ async function loadByd() {
         ]);
         renderByd(st, hist.points || []);
         loadManutencao();
+        loadBateriaSaude();
         loadBydDiario();
         loadFuelData();
         loadMonthly();
@@ -2272,6 +2575,116 @@ function renderManutencao(d) {
         `Média recente: ${d.nivel_km_dia_recente} km/dia · ${d.n_dias_obs} dias observados · odômetro ${fmtKmBR(d.odo_atual)} km · ${d.modo_ancora === 'registro' ? 'ciclo pelo registro do dono' : 'ciclo pelos múltiplos de ' + fmtKmBR(d.intervalo_km) + ' km'}`;
 }
 
+// ─── Saúde da Bateria (LFP) + recomendação de carga ─────────
+async function loadBateriaSaude() {
+    try {
+        const d = await fetch('/api/byd/bateria-saude').then(r => r.json());
+        renderBatAdviceDashboard(d);
+        renderBateriaSaude(d);
+    } catch (e) { /* silencioso — não bloqueia o dashboard */ }
+}
+
+function renderBatAdviceDashboard(d) {
+    const box = document.getElementById('batAdviceBox');
+    if (!box || !d || !d.recomendacao) return;
+    const rec = d.recomendacao;
+    if (rec.nivel === 'indefinido') {
+        box.style.display = 'none';
+        return;
+    }
+    const icos = { carregar: '⚡', atencao: '⚠️', carregando: '🔌', ok: '✅' };
+    box.className = 'bat-advice ' + (rec.nivel || 'ok');
+    box.style.display = 'flex';
+    document.getElementById('batAdviceIco').textContent = icos[rec.nivel] || '🔋';
+    document.getElementById('batAdviceTitle').textContent = rec.titulo || '—';
+    document.getElementById('batAdviceMsg').textContent = rec.motivo || '';
+    const refEl = document.getElementById('batAdviceRef');
+    if (rec.estudo) {
+        refEl.textContent = rec.estudo.split('—')[0].trim();
+        refEl.title = rec.estudo;
+        refEl.style.display = 'inline-block';
+    } else {
+        refEl.style.display = 'none';
+    }
+}
+
+function renderBateriaSaude(d) {
+    if (!d || !document.getElementById('batSaudeBadge')) return;
+    const rec = d.recomendacao || {};
+    const alto = d.tempo_parado_alto || {};
+    const cal = d.calibracao || {};
+    const soh = d.soh || {};
+
+    const badge = document.getElementById('batSaudeBadge');
+    const bMap = {
+        carregar: ['Hora de carregar', 'badge-blue'],
+        atencao: ['Atenção', 'badge-warn'],
+        carregando: ['Carregando', 'badge-blue'],
+        ok: ['Saudável', 'badge-ok'],
+    };
+    const [bTxt, bCls] = bMap[rec.nivel] || ['—', 'badge-blue'];
+    badge.textContent = bTxt;
+    badge.className = 'badge ' + bCls;
+
+    document.getElementById('batRecTitulo').textContent = rec.deve_carregar ? 'Sim — carregar' : (rec.nivel === 'carregando' ? 'Carregando' : 'Não precisa');
+    document.getElementById('batRecTitulo').style.color =
+        rec.deve_carregar ? 'var(--accent)' : rec.nivel === 'atencao' ? 'var(--warn)' : 'var(--ok)';
+    document.getElementById('batRecSub').textContent = rec.titulo || '—';
+
+    // Tempo parado >= 95%
+    const h7 = alto.horas_7d;
+    document.getElementById('batAlto7d').textContent = h7 != null ? `${h7} h` : '—';
+    document.getElementById('batAlto7d').style.color =
+        h7 != null && h7 >= 48 ? 'var(--warn)' : 'var(--accent)';
+    if (alto.parado_cheio_agora && alto.horas_atual > 0) {
+        document.getElementById('batAltoAtual').textContent = `agora: ${alto.horas_atual} h parado cheio`;
+    } else if (alto.pct_tempo_7d != null) {
+        document.getElementById('batAltoAtual').textContent = `${alto.pct_tempo_7d}% do tempo nos últ. 7d`;
+    } else {
+        document.getElementById('batAltoAtual').textContent = 'sem snapshots BYD';
+    }
+
+    // Calibração LFP
+    const d100 = cal.dias_sem_100;
+    document.getElementById('batCalib100').textContent =
+        d100 == null ? '—' : (d100 < 1 ? 'Hoje' : `há ${Math.round(d100)} d`);
+    document.getElementById('batCalib100').style.color =
+        d100 != null && d100 >= 7 ? 'var(--warn)' : 'var(--ok)';
+    const dProf = cal.dias_sem_profundo;
+    document.getElementById('batCalibProf').textContent =
+        dProf == null ? 'ciclo profundo (<15%→100%): sem registro' : `ciclo profundo: há ${Math.round(dProf)} d`;
+
+    // Tendência SoH
+    if (soh.capacidade_est_kwh != null) {
+        document.getElementById('batSohCap').textContent = `${soh.capacidade_est_kwh} kWh`;
+        document.getElementById('batSohCap').style.color =
+            soh.status === 'atencao' ? 'var(--warn)' : 'var(--accent)';
+        if (soh.variacao_pct != null) {
+            const sinal = soh.variacao_pct > 0 ? '+' : '';
+            document.getElementById('batSohSub').textContent =
+                `tendência ${sinal}${soh.variacao_pct}% (${soh.sessoes_validas} cargas)`;
+        } else {
+            document.getElementById('batSohSub').textContent =
+                `${soh.sessoes_validas}/${soh.min_sessoes_tendencia} cargas p/ tendência`;
+        }
+    } else {
+        document.getElementById('batSohCap').textContent = '—';
+        document.getElementById('batSohSub').textContent =
+            `0/${soh.min_sessoes_tendencia || 6} cargas válidas (ΔSOC ≥ 25%)`;
+    }
+
+    const alerta = document.getElementById('batAlertaCheio');
+    if (alto.parado_cheio_agora && alto.horas_atual >= 24) {
+        alerta.style.display = 'block';
+        alerta.textContent = `⚠️ Carro parado com SOC ≥ 95% há ${alto.horas_atual} h — estudos (Dalhousie/Dahn 2024) recomendam evitar longos períodos estacionado em 100%, principalmente no calor.`;
+    } else {
+        alerta.style.display = 'none';
+    }
+
+    document.getElementById('batEstudoNota').textContent =
+        (rec.motivo ? rec.motivo + ' ' : '') + (rec.estudo ? `(${rec.estudo})` : '');
+}
+
 // barra do ciclo (0 → limite do ciclo atual, marcas em km absolutos)
 function desenhaBarraManutencao(d, estourado) {
     const fim = d.janela_fim_km || 13000;
@@ -2516,6 +2929,92 @@ async function loadMonthly() {
     } catch (e) { /* best-effort */ }
 }
 
+// ─── Config do ciclo de faturamento (aba Config) ─────────────
+function calcCycleBounds(cycleDay, refDate = new Date()) {
+    const d = Math.max(1, Math.min(31, parseInt(cycleDay, 10) || 1));
+    const y = refDate.getFullYear(), m = refDate.getMonth() + 1, td = refDate.getDate();
+    const dim = (yr, mo) => new Date(yr, mo, 0).getDate();
+    const clamp = (yr, mo, day) => new Date(yr, mo - 1, Math.min(day, dim(yr, mo)));
+    const prevYM = (yr, mo) => mo === 1 ? [yr - 1, 12] : [yr, mo - 1];
+    const nextYM = (yr, mo) => mo === 12 ? [yr + 1, 1] : [yr, mo + 1];
+    let start, end;
+    if (d <= 1) {
+        start = new Date(y, m - 1, 1);
+        end = new Date(y, m - 1, dim(y, m));
+    } else if (td < d) {
+        const [py, pm] = prevYM(y, m);
+        start = clamp(py, pm, d);
+        end = new Date(clamp(y, m, d).getTime() - 86400000);
+    } else {
+        const [ny, nm] = nextYM(y, m);
+        start = clamp(y, m, d);
+        end = new Date(clamp(ny, nm, d).getTime() - 86400000);
+    }
+    const fmtD = (dt) => String(dt.getDate()).padStart(2, '0') + '/' + String(dt.getMonth() + 1).padStart(2, '0') + '/' + dt.getFullYear();
+    return { day: d, startStr: fmtD(start), endStr: fmtD(end) };
+}
+
+function renderCycleDisplay(cycleDay) {
+    const el = document.getElementById('cycleCurrentDisplay');
+    if (!el) return;
+    const b = calcCycleBounds(cycleDay);
+    el.value = b.day <= 1
+        ? `${b.startStr} → ${b.endStr} (mês)`
+        : `${b.startStr} → ${b.endStr} (dia ${b.day})`;
+    const cBtn = document.getElementById('hPeriodCycleBtn');
+    if (cBtn) cBtn.textContent = b.day > 1 ? 'Ciclo' : 'Mês';
+}
+
+function previewBillingCycle() {
+    const raw = parseInt(document.getElementById('billingCycleDayInput').value, 10);
+    if (!isNaN(raw) && raw >= 1 && raw <= 31) renderCycleDisplay(raw);
+}
+
+async function loadBillingConfig() {
+    try {
+        const c = await fetch('/api/config').then(r => r.json());
+        const day = c.billing_cycle_day ?? 9;
+        const f2 = c.fase2_factor ?? 1.91;
+        const dayEl = document.getElementById('billingCycleDayInput');
+        const f2El = document.getElementById('fase2FactorInput');
+        if (dayEl) dayEl.value = day;
+        if (f2El) f2El.value = f2;
+        renderCycleDisplay(day);
+    } catch (e) {}
+}
+
+async function saveBillingCycle() {
+    const dayRaw = document.getElementById('billingCycleDayInput').value.trim();
+    const f2Raw = document.getElementById('fase2FactorInput').value.replace(',', '.').trim();
+    const day = Number(dayRaw);
+    const f2 = parseFloat(f2Raw);
+    const a = document.getElementById('cycleOk');
+    if (!Number.isInteger(day) || day < 1 || day > 31) {
+        a.textContent = '❌ Dia deve ser inteiro entre 1 e 31';
+        a.style.display = 'block'; setTimeout(() => a.style.display = 'none', 6000);
+        return;
+    }
+    if (isNaN(f2) || f2 < 0 || f2 > 10) {
+        a.textContent = '❌ Fator Fase 2 deve estar entre 0 e 10';
+        a.style.display = 'block'; setTimeout(() => a.style.display = 'none', 6000);
+        return;
+    }
+    const r = await fetch('/api/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({billing_cycle_day: day, fase2_factor: f2}),
+    });
+    if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        a.textContent = '❌ ' + ((d.invalid || []).join('; ') || d.error || 'valor inválido');
+        a.style.display = 'block'; setTimeout(() => a.style.display = 'none', 6000);
+        return;
+    }
+    renderCycleDisplay(day);
+    a.textContent = '✅ Salvo!';
+    a.style.display = 'block'; setTimeout(() => a.style.display = 'none', 3000);
+}
+
 // ─── Config do combustível (aba Config) ──────────────────────
 async function loadFuelConfig() {
     try {
@@ -2758,20 +3257,44 @@ function fmtOutageDur(s) {
     return s != null && s < 60 ? Math.round(s) + 's' : fmtDuration(s);
 }
 
+let lastOutageEvents = [];
+let editingOutageId = null;
+
 function renderOutageTable(o) {
+    const sb = document.getElementById('sentinelBadge');
+    if (sb) {
+        const s = o.sentinel;
+        if (!s || !s.last_seen) {
+            sb.innerHTML = '💻 PC sentinela: <span style="color:var(--dim)">aguardando sincronização</span>';
+        } else {
+            const ageMin = (Date.now() - new Date(s.last_seen).getTime()) / 60000;
+            const online = ageMin <= 15;
+            const acTxt = s.ac_online === true ? 'AC ok' : s.ac_online === false ? 'na bateria' : 'AC ?';
+            const batTxt = s.battery_pct != null ? ` · bat ${s.battery_pct}%` : '';
+            const color = online ? 'var(--ok)' : 'var(--warn)';
+            const label = online ? 'ativo' : `visto há ${Math.round(ageMin)} min`;
+            sb.innerHTML = `💻 PC sentinela (${escHtml(s.host || 'pc')}): <b style="color:${color}">${label}</b> (${acTxt}${batTxt})`;
+        }
+    }
     const tb = document.getElementById('outageTbody');
     if (!tb) return;
     const evs = o.events || [];
+    lastOutageEvents = evs;
     if (!evs.length) {
-        tb.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--dim);padding:2rem">Nenhum apagão nem evento de tensão no período 🎉</td></tr>';
+        tb.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--dim);padding:2rem">Nenhum apagão nem evento de tensão no período 🎉</td></tr>';
         return;
     }
     const tipo = k => k === 'apagao' ? '<span class="badge badge-red">🕯️ Apagão</span>'
         : k === 'subtensao' ? '<span class="badge badge-amber">⬇ Tensão baixa</span>'
         : k === 'sobretensao' ? '<span class="badge badge-amber">⬆ Tensão alta</span>'
         : k === 'lacuna' ? '<span class="badge" style="background:rgba(100,116,139,.2);color:#94a3b8">🕳️ Sem monitoramento</span>'
-        : k;
-    const reg = s => s === 'boot' ? 'boot da placa' : s === 'live' ? 'medido ao vivo' : s === 'backfill' ? 'histórico (estimado)' : s;
+        : escHtml(k);
+    const reg = s => s === 'boot' ? 'boot da placa'
+        : s === 'live' ? 'medido ao vivo'
+        : s === 'backfill' ? 'histórico (estimado)'
+        : s === 'sentinel' ? '💻 PC sentinela'
+        : s === 'manual' ? '✏️ ajustado'
+        : escHtml(s || '');
     tb.innerHTML = evs.map(e => '<tr>'
         + '<td>' + fmtDateTime(e.start_time) + '</td>'
         + '<td><b>' + (e.end_time ? fmtOutageDur(e.duration_s) : '<span style="color:var(--danger)">em curso…</span>') + '</b></td>'
@@ -2779,8 +3302,81 @@ function renderOutageTable(o) {
         + '<td>' + tipo(e.kind) + '</td>'
         + '<td class="num">' + (e.min_voltage != null ? e.min_voltage.toFixed(1) + ' V' : '—') + '</td>'
         + '<td class="num">' + (e.max_voltage != null ? e.max_voltage.toFixed(1) + ' V' : '—') + '</td>'
-        + '<td style="color:var(--dim);font-size:.78rem">' + reg(e.source) + '</td>'
+        + '<td style="color:var(--dim);font-size:.78rem" title="' + escHtml(e.note || '') + '">' + reg(e.source) + (e.note ? ' <span style="opacity:.65">ⓘ</span>' : '') + '</td>'
+        + '<td style="text-align:right"><button class="hly-nav" style="padding:.2rem .45rem;font-size:.75rem" onclick="openOutageEdit(' + e.id + ')" title="Ajustar ou remover evento">✏️</button></td>'
         + '</tr>').join('');
+}
+
+function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function openOutageEdit(id) {
+    const ev = lastOutageEvents.find(e => e.id === id);
+    if (!ev) return;
+    editingOutageId = id;
+    document.getElementById('oeId').textContent = id;
+    document.getElementById('oeKind').value = ev.kind || 'apagao';
+    document.getElementById('oeStart').value = (ev.start_time || '').slice(0, 19);
+    document.getElementById('oeEnd').value = (ev.end_time || '').slice(0, 19);
+    document.getElementById('oeNote').value = ev.note || '';
+    const box = document.getElementById('outageEditBox');
+    box.style.display = 'block';
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeOutageEdit() {
+    editingOutageId = null;
+    const box = document.getElementById('outageEditBox');
+    if (box) box.style.display = 'none';
+}
+
+async function saveOutageEdit(overrideKind, overrideNote) {
+    if (editingOutageId == null) return;
+    const kind = overrideKind || document.getElementById('oeKind').value;
+    const start_time = document.getElementById('oeStart').value;
+    const end_time = document.getElementById('oeEnd').value || null;
+    const note = overrideNote !== undefined ? overrideNote : (document.getElementById('oeNote').value.trim() || null);
+    if (!start_time) { alert('Informe o início do evento.'); return; }
+    try {
+        const r = await fetch(`/api/outages/${editingOutageId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind, start_time, end_time, note }),
+        });
+        if (!r.ok) {
+            const err = await r.json().catch(() => ({}));
+            alert(err.detail || 'Erro ao salvar ajuste.');
+            return;
+        }
+        closeOutageEdit();
+        await loadRede();
+    } catch (e) {
+        alert('Falha de rede ao salvar ajuste.');
+    }
+}
+
+function markOutageAsLacuna() {
+    const curNote = document.getElementById('oeNote').value.trim();
+    const note = curNote || 'ajustado manualmente: placa fora com energia normal';
+    saveOutageEdit('lacuna', note);
+}
+
+async function deleteOutageEdit() {
+    if (editingOutageId == null) return;
+    if (!confirm(`Excluir permanentemente o evento #${editingOutageId}?`)) return;
+    try {
+        const r = await fetch(`/api/outages/${editingOutageId}`, { method: 'DELETE' });
+        if (!r.ok) {
+            const err = await r.json().catch(() => ({}));
+            alert(err.detail || 'Erro ao excluir evento.');
+            return;
+        }
+        closeOutageEdit();
+        await loadRede();
+    } catch (e) {
+        alert('Falha de rede ao excluir evento.');
+    }
 }
 
 let redeRetry = 0;
@@ -2849,12 +3445,15 @@ initVoltCarChart();
 initBydChart();
 initBydDailyChart();
 initFuelLevelChart();
+loadBillingConfig();
 loadFuelConfig();
 fetchStatus();
 refreshChargeState();
+loadBateriaSaude();
 loadHourly();
 setInterval(fetchStatus, POLL);
 setInterval(refreshChargeState, 5000);
+setInterval(loadBateriaSaude, 60000);
 setInterval(loadHourly, 120000);
 setInterval(() => {
     if (document.getElementById('tab-charges')?.classList.contains('active')) loadCharges();

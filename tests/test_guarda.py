@@ -200,5 +200,68 @@ class TestEfeitos(unittest.TestCase):
         self.assertIn("sem root", out[0])
 
 
+class TestSentinelSync(unittest.TestCase):
+    """Sincronização do PC sentinela com a placa (janela contínua + quedas)."""
+
+    def test_monitor_since_preservado_em_ticks_continuos_e_reseta_apos_gap(self):
+        st = g.GuardaState()
+        tick(st, ac=True, board=True, n=T0)
+        self.assertEqual(st.monitor_since, T0)
+        tick(st, ac=True, board=True, n=T0 + 15)
+        self.assertEqual(st.monitor_since, T0)
+        # gap > 300s (PC suspendeu ou ficou desligado) → reinicia janela
+        tick(st, ac=True, board=True, n=T0 + 600)
+        self.assertEqual(st.monitor_since, T0 + 600)
+
+    def test_recuperacao_enfileira_pending_outage_e_sinaliza_sync(self):
+        st = g.GuardaState()
+        tick(st, ac=False, board=False, n=T0)
+        tick(st, ac=False, board=False, n=T0 + TICK)
+        # energia volta, placa ainda subindo
+        tick(st, ac=True, board=False, n=T0 + 100)
+        a = tick(st, ac=True, board=False, n=T0 + 160)
+        self.assertEqual(a["event"], "recuperou")
+        self.assertEqual(len(st.pending_outages), 1)
+        self.assertFalse(a["sync_sentinel"])  # placa ainda fora
+        # sobrevive a persistência
+        st2 = g.GuardaState.from_dict(st.to_dict())
+        self.assertEqual(len(st2.pending_outages), 1)
+        # placa sobe → dispara sync imediato
+        a2 = tick(st2, ac=True, board=True, n=T0 + 200)
+        self.assertTrue(a2["sync_sentinel"])
+
+    def test_placa_voltando_apos_offline_dispara_sync_imediato(self):
+        st = g.GuardaState()
+        st.last_sync_at = T0
+        tick(st, ac=True, board=True, n=T0)
+        tick(st, ac=True, board=False, n=T0 + TICK)
+        a = tick(st, ac=True, board=True, n=T0 + 2 * TICK)
+        self.assertTrue(a["sync_sentinel"])
+
+    def test_upower_discharge_windows_captura_micropiscada(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "history-voltage-SR_Real_Battery.dat"
+            p.write_text(
+                f"{int(T0 - 500)}\t12,150\tdischarging\n"
+                f"{int(T0 - 498)}\t12,150\tfully-charged\n"
+                f"{int(T0 + 10)}\t12,154\tfully-charged\n"
+                f"{int(T0 + 17)}\t12,155\tdischarging\n"
+                f"{int(T0 + 19)}\t11,720\tfully-charged\n",
+                encoding="utf-8",
+            )
+            # generic_id deve ser ignorado
+            (Path(td) / "history-voltage-generic_id.dat").write_text(
+                f"{int(T0 + 20)}\t12,000\tdischarging\n"
+                f"{int(T0 + 25)}\t12,000\tfully-charged\n",
+                encoding="utf-8",
+            )
+            wins = g.upower_discharge_windows(T0, pattern=str(Path(td) / "history-voltage-*.dat"))
+            self.assertEqual(len(wins), 1)
+            self.assertTrue(wins[0]["match_boot_only"])
+            self.assertEqual(wins[0]["start_time"], g._iso_local(T0 + 17))
+            self.assertEqual(wins[0]["end_time"], g._iso_local(T0 + 19))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

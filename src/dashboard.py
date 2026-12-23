@@ -27,6 +27,8 @@ import uvicorn
 
 import byd_client  # poller BYD (thread própria; docs/ESTUDO_ABA_BYD.md)
 import manutencao_previsao  # previsão de manutenção (docs/ESTUDO_PREVISAO_MANUTENCAO.md)
+import energia_previsao     # previsão probabilística de custo/consumo do ciclo
+import bateria_saude        # saúde da bateria LFP e recomendação de carga baseada em estudos
 
 # ─── Config ────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent  # Project root (one level above src/)
@@ -71,7 +73,9 @@ TUYA_ACCESS_KEY = ""
 TUYA_ACCESS_SECRET = ""
 
 DEFAULT_CONFIG = {
-    "kwh_cost": 0.956,
+    "kwh_cost": 0.985,  # Tarifa efetiva CPFL Piratininga (c/ impostos, DEZ/26)
+    "billing_cycle_day": 9,  # Dia de leitura/fechamento do ciclo CPFL
+    "fase2_factor": 1.91,  # Razão estimada Fase 2 / Fase 1 (calibrada OUT–DEZ/26)
     "kwh_currency": "R$",
     "car_battery_kwh": 12.9,
     "car_charge_power_w": 2400,
@@ -451,9 +455,17 @@ def init_db():
             avg_power_w REAL,
             cost_per_kwh REAL,
             total_cost REAL,
-            end_reason TEXT  -- 'manual', 'auto', 'fault', 'user', etc.
+            end_reason TEXT,  -- 'manual', 'auto', 'fault', 'user', 'external_byd', etc.
+            source TEXT DEFAULT 'home'  -- 'home' (disjuntor Tuya) ou 'external' (BYD fora de casa)
         )
     """)
+    cur_charge_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(charge_sessions)").fetchall()
+    }
+    if "source" not in cur_charge_cols:
+        conn.execute(
+            "ALTER TABLE charge_sessions ADD COLUMN source TEXT DEFAULT 'home'"
+        )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_charge_start ON charge_sessions(start_time DESC)"
     )
@@ -871,6 +883,178 @@ def backfill_outages_from_readings():
         )
     finally:
         conn.close()
+
+
+_sentinel_status: dict | None = None
+_sentinel_lock = threading.Lock()
+_VALID_OUTAGE_KINDS = ("apagao", "lacuna", "subtensao", "sobretensao")
+
+
+def _invalidate_outage_caches():
+    with _ttl_lock:
+        for k in [k for k in _ttl_cache if isinstance(k, tuple) and k and k[0] in ("outages", "power_quality")]:
+            _ttl_cache.pop(k, None)
+
+
+def reconcile_outages_from_sentinel(
+    conn,
+    monitor_since: datetime | None,
+    now_dt: datetime,
+    confirmed_outages: list[tuple[datetime, datetime]] | list[tuple[datetime, datetime, bool]],
+    host: str = "pc",
+    ac_online: bool | None = True,
+) -> dict:
+    """Reconcilia registros `source='boot'` usando o PC com bateria (guarda) como referência.
+
+    Regras:
+    - A placa é 100% autônoma: se o PC estava desligado/suspenso (`monitor_since`
+      posterior ao início do evento), nenhum registro `boot` anterior é tocado.
+    - NUNCA sobrescreve eventos `source='manual'` ou `source='live'`.
+    - Quedas confirmadas pelo PC ajustam o `boot` sobreposto para a janela real de AC
+      (se a placa ficou fora >5 min após a energia voltar, o excedente vira `lacuna`).
+      Itens com `match_boot_only=True` (micro-piscadas do UPower <30s) SÓ ajustam um
+      `boot` sobreposto — se a placa não caiu (ex.: notebook desplugado), são ignorados.
+    - Registros `source='boot'` inteiramente cobertos pela janela contínua de monitoramento
+      do PC (`monitor_since <= start - 60s` e `end <= now + 120s`) sem nenhuma queda de AC
+      viram `kind='lacuna'` ("Sem monitoramento") — a placa saiu do ar com energia normal.
+    """
+    adjusted = 0
+    inserted = 0
+    reclassified = 0
+    tol = timedelta(seconds=120)
+    normalized: list[tuple[datetime, datetime, bool]] = []
+    for item in confirmed_outages:
+        if len(item) == 2:
+            s, e = item
+            mbo = False
+        else:
+            s, e, mbo = item[0], item[1], bool(item[2])
+        if e >= s:
+            normalized.append((s.replace(microsecond=0), e.replace(microsecond=0), mbo))
+    sorted_pc = sorted(normalized, key=lambda x: x[0])
+
+    # 1) Agrupar quedas confirmadas pelo PC contra registros boot existentes
+    boot_rows = conn.execute(
+        "SELECT id, start_time, end_time FROM outages "
+        "WHERE kind='apagao' AND source='boot' AND end_time IS NOT NULL "
+        "ORDER BY start_time ASC"
+    ).fetchall()
+    protected_rows = conn.execute(
+        "SELECT id, start_time, end_time, source FROM outages "
+        "WHERE kind='apagao' AND source IN ('manual', 'sentinel') AND end_time IS NOT NULL"
+    ).fetchall()
+
+    def _overlaps(a_s: datetime, a_e: datetime, b_s: datetime, b_e: datetime, pad: timedelta) -> bool:
+        return (a_s - pad) <= b_e and (a_e + pad) >= b_s
+
+    boot_matches: dict[int, list[tuple[datetime, datetime, bool]]] = {}
+    unmatched_pc: list[tuple[datetime, datetime]] = []
+
+    for pc_s, pc_e, match_boot_only in sorted_pc:
+        # Já protegido por ajuste manual ou já sincronizado antes (idempotente)
+        if any(
+            _overlaps(pc_s, pc_e, datetime.fromisoformat(rs), datetime.fromisoformat(re_),
+                      timedelta(seconds=60 if src == "sentinel" else 120))
+            for _id, rs, re_, src in protected_rows
+        ):
+            continue
+        matched_boot_id = None
+        for bid, bs_s, be_s in boot_rows:
+            if _overlaps(pc_s, pc_e, datetime.fromisoformat(bs_s), datetime.fromisoformat(be_s), tol):
+                matched_boot_id = bid
+                break
+        if matched_boot_id is not None:
+            boot_matches.setdefault(matched_boot_id, []).append((pc_s, pc_e, match_boot_only))
+        elif not match_boot_only:
+            unmatched_pc.append((pc_s, pc_e))
+
+    for bid, bs_s, be_s in boot_rows:
+        matches = boot_matches.get(bid)
+        if not matches:
+            continue
+        boot_e = datetime.fromisoformat(be_s)
+        first_s, first_e, first_mbo = matches[0]
+        first_note = (
+            f"piscada confirmada pelo PC ({host})"
+            if first_mbo
+            else f"confirmado pelo PC ({host})"
+        )
+        conn.execute(
+            "UPDATE outages SET start_time=?, end_time=?, duration_s=?, source='sentinel', note=? "
+            "WHERE id=?",
+            (
+                first_s.isoformat(timespec="seconds"),
+                first_e.isoformat(timespec="seconds"),
+                max(0, int((first_e - first_s).total_seconds())),
+                first_note,
+                bid,
+            ),
+        )
+        adjusted += 1
+        for extra_s, extra_e, extra_mbo in matches[1:]:
+            extra_note = (
+                f"piscada confirmada pelo PC ({host})"
+                if extra_mbo
+                else f"confirmado pelo PC ({host})"
+            )
+            conn.execute(
+                "INSERT INTO outages (kind, start_time, end_time, duration_s, source, note) "
+                "VALUES ('apagao', ?, ?, ?, 'sentinel', ?)",
+                (
+                    extra_s.isoformat(timespec="seconds"),
+                    extra_e.isoformat(timespec="seconds"),
+                    max(0, int((extra_e - extra_s).total_seconds())),
+                    extra_note,
+                ),
+            )
+            inserted += 1
+        last_pc_e = matches[-1][1]
+        if (boot_e - last_pc_e).total_seconds() > 300:
+            conn.execute(
+                "INSERT INTO outages (kind, start_time, end_time, duration_s, source, note) "
+                "VALUES ('lacuna', ?, ?, ?, 'sentinel', ?)",
+                (
+                    last_pc_e.isoformat(timespec="seconds"),
+                    boot_e.isoformat(timespec="seconds"),
+                    max(0, int((boot_e - last_pc_e).total_seconds())),
+                    f"placa fora após volta da energia ({host})",
+                ),
+            )
+
+    for pc_s, pc_e in unmatched_pc:
+        conn.execute(
+            "INSERT INTO outages (kind, start_time, end_time, duration_s, source, note) "
+            "VALUES ('apagao', ?, ?, ?, 'sentinel', ?)",
+            (
+                pc_s.isoformat(timespec="seconds"),
+                pc_e.isoformat(timespec="seconds"),
+                max(0, int((pc_e - pc_s).total_seconds())),
+                f"confirmado pelo PC ({host})",
+            ),
+        )
+        inserted += 1
+
+    # 2) Refutar `boot` remanescentes que ocorreram com o PC online em AC contínuo
+    if monitor_since is not None and ac_online is True:
+        remaining = conn.execute(
+            "SELECT id, start_time, end_time FROM outages "
+            "WHERE kind='apagao' AND source='boot' AND end_time IS NOT NULL"
+        ).fetchall()
+        for bid, bs_s, be_s in remaining:
+            b_s = datetime.fromisoformat(bs_s)
+            b_e = datetime.fromisoformat(be_s)
+            if monitor_since <= (b_s - timedelta(seconds=60)) and b_e <= (now_dt + timedelta(seconds=120)):
+                conn.execute(
+                    "UPDATE outages SET kind='lacuna', source='sentinel', note=? WHERE id=?",
+                    (f"placa fora com energia normal no PC ({host})", bid),
+                )
+                reclassified += 1
+
+    return {
+        "adjusted": adjusted,
+        "inserted": inserted,
+        "reclassified_as_lacuna": reclassified,
+    }
 
 
 # ─── Config ────────────────────────────────────────────────────
@@ -1303,7 +1487,7 @@ import uuid as _uuid
 
 
 def create_charge_session(
-    soc_start, soc_target, battery_kwh, start_energy_kwh, cost_per_kwh
+    soc_start, soc_target, battery_kwh, start_energy_kwh, cost_per_kwh, source="home"
 ):
     """Insert a new active charge session. Returns the session dict (with id, uuid).
 
@@ -1319,8 +1503,8 @@ def create_charge_session(
         cur = conn.execute(
             """INSERT INTO charge_sessions
                (session_uuid, start_time, status, soc_start, soc_target, battery_kwh,
-                start_energy_kwh, cost_per_kwh)
-               VALUES (?, ?, 'active', ?, ?, ?, ?, ?)""",
+                start_energy_kwh, cost_per_kwh, total_cost, source)
+               VALUES (?, ?, 'active', ?, ?, ?, ?, ?, 0.0, ?)""",
             (
                 session_uuid,
                 now,
@@ -1329,6 +1513,7 @@ def create_charge_session(
                 battery_kwh,
                 start_energy_kwh,
                 cost_per_kwh,
+                source,
             ),
         )
         conn.commit()
@@ -1342,6 +1527,7 @@ def create_charge_session(
             "battery_kwh": battery_kwh,
             "start_energy_kwh": start_energy_kwh,
             "cost_per_kwh": cost_per_kwh,
+            "source": source,
         }
     finally:
         conn.close()
@@ -1652,7 +1838,8 @@ def get_active_charge_session():
     try:
         row = conn.execute(
             """SELECT id, session_uuid, start_time, soc_start, soc_target, battery_kwh,
-                      start_energy_kwh, cost_per_kwh, energy_delivered_kwh, duration_seconds
+                      start_energy_kwh, cost_per_kwh, energy_delivered_kwh, duration_seconds,
+                      soc_end, COALESCE(source, 'home')
                FROM charge_sessions WHERE status = 'active'
                ORDER BY start_time DESC LIMIT 1""",
         ).fetchone()
@@ -1669,6 +1856,37 @@ def get_active_charge_session():
             "cost_per_kwh": row[7],
             "energy_delivered_kwh": row[8] or 0,
             "duration_seconds": row[9] or 0,
+            "soc_end": row[10],
+            "source": row[11] or "home",
+        }
+    finally:
+        conn.close()
+
+
+def update_charge_session_cost(session_uuid: str, total_cost: float):
+    """Update total_cost (and derived cost_per_kwh) for a charge session."""
+    total_cost = round(float(total_cost), 2)
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT energy_delivered_kwh FROM charge_sessions WHERE session_uuid = ?",
+            (session_uuid,),
+        ).fetchone()
+        if not row:
+            return None
+        energy = float(row[0] or 0.0)
+        cost_per_kwh = round(total_cost / energy, 4) if energy > 0 else 0.0
+        conn.execute(
+            """UPDATE charge_sessions
+               SET total_cost = ?, cost_per_kwh = ?
+               WHERE session_uuid = ?""",
+            (total_cost, cost_per_kwh, session_uuid),
+        )
+        conn.commit()
+        return {
+            "session_uuid": session_uuid,
+            "total_cost": total_cost,
+            "cost_per_kwh": cost_per_kwh,
         }
     finally:
         conn.close()
@@ -1697,7 +1915,8 @@ def list_charge_sessions(limit=50, include_active=False, days=None, since=None):
             rows = conn.execute(
                 f"""SELECT id, session_uuid, start_time, end_time, status, soc_start, soc_end,
                           soc_target, battery_kwh, start_energy_kwh, end_energy_kwh,
-                          energy_delivered_kwh, duration_seconds, avg_power_w, cost_per_kwh, total_cost, end_reason
+                          energy_delivered_kwh, duration_seconds, avg_power_w, cost_per_kwh, total_cost, end_reason,
+                          COALESCE(source, 'home')
                    FROM charge_sessions{period_where}
                    ORDER BY
                        CASE WHEN status = 'active' THEN 0 ELSE 1 END,
@@ -1709,7 +1928,8 @@ def list_charge_sessions(limit=50, include_active=False, days=None, since=None):
             rows = conn.execute(
                 f"""SELECT id, session_uuid, start_time, end_time, status, soc_start, soc_end,
                           soc_target, battery_kwh, start_energy_kwh, end_energy_kwh,
-                          energy_delivered_kwh, duration_seconds, avg_power_w, cost_per_kwh, total_cost, end_reason
+                          energy_delivered_kwh, duration_seconds, avg_power_w, cost_per_kwh, total_cost, end_reason,
+                          COALESCE(source, 'home')
                    FROM charge_sessions
                    WHERE status != 'active'{period_and}
                    ORDER BY start_time DESC LIMIT ?""",
@@ -1734,6 +1954,7 @@ def list_charge_sessions(limit=50, include_active=False, days=None, since=None):
                 "cost_per_kwh": r[14] or 0,
                 "total_cost": r[15] or 0,
                 "end_reason": r[16],
+                "source": r[17] or "home",
             }
             for r in rows
         ]
@@ -1885,6 +2106,123 @@ def estimate_car_soc_start(cfg):
         if 2.0 <= cfg_soc <= 98.0:
             return int(_clamp(cfg_soc)), True
     return 50.0, True
+
+
+def _finalize_external_charge_session(session: dict, soc_end: float | None):
+    """Finalize an external (BYD-only) charge session using ΔSOC × battery_kwh.
+
+    External sessions default to total_cost=0.0 (most public/free chargers)
+    and never touch the home charger's η efficiency calibration.
+    """
+    session_uuid = session["session_uuid"]
+    start_dt = datetime.fromisoformat(session["start_time"])
+    end_dt = datetime.now()
+    duration = int(max(0, (end_dt - start_dt).total_seconds()))
+    soc_start = session.get("soc_start")
+    battery_kwh = float(session.get("battery_kwh") or 12.9)
+    if soc_end is None or soc_end <= 1:
+        soc_end = session.get("soc_end") if session.get("soc_end") is not None else soc_start
+    delta_soc = max(0.0, float(soc_end or 0) - float(soc_start or 0)) if soc_start is not None else 0.0
+    energy_kwh = round((delta_soc / 100.0) * battery_kwh, 4)
+    avg_power_w = round((energy_kwh * 1000.0) / (duration / 3600.0), 1) if duration > 0 and energy_kwh > 0 else 0.0
+    status = "no_charge" if (energy_kwh < 0.05 and duration < 120) else "completed"
+    conn = get_db()
+    try:
+        conn.execute(
+            """UPDATE charge_sessions
+               SET end_time = ?, status = ?, soc_end = ?,
+                   energy_delivered_kwh = ?, duration_seconds = ?, avg_power_w = ?,
+                   cost_per_kwh = 0.0, total_cost = 0.0, end_reason = 'external_byd'
+               WHERE session_uuid = ?""",
+            (
+                end_dt.isoformat(),
+                status,
+                soc_end,
+                energy_kwh,
+                duration,
+                avg_power_w,
+                session_uuid,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    print(
+        f"⚡ Recarga externa finalizada ({session_uuid[:8]}): "
+        f"{soc_start or 0:.0f}% → {soc_end or 0:.0f}% (~{energy_kwh:.2f} kWh, {duration // 60} min)"
+    )
+    return status
+
+
+def sync_external_charge_session(br_switch_on: bool, br_power_w: float, charging_idle: bool):
+    """Detect, track, and finalize external (away-from-home) EV charging via BYD telemetry.
+
+    Only runs when no home ChargingTracker session is active and the home
+    breaker is not delivering power. Energy is estimated from ΔSOC × battery_kwh
+    and cost defaults to R$ 0.00 (editable later in the UI).
+    """
+    cfg = load_config()
+    idle_power_w = cfg.get("car_charge_idle_power_w", 15)
+    home_drawing = bool(br_switch_on and br_power_w > idle_power_w)
+    if not charging_idle or home_drawing:
+        return None
+
+    bs = byd_client.status()
+    if not bs.get("soc_fresh"):
+        return None
+    snap = bs.get("snapshot") or {}
+    is_charging = bool(snap.get("is_charging"))
+    soc_raw = snap.get("soc")
+    soc = float(soc_raw) if (soc_raw is not None and float(soc_raw) > 1) else None
+
+    active = get_active_charge_session()
+    if active and active.get("source") != "external":
+        # There's an active home session in DB; don't interfere.
+        return None
+
+    if is_charging:
+        battery_kwh = float(cfg.get("car_battery_kwh", 12.9))
+        if active is None:
+            if soc is None:
+                return None
+            sess = create_charge_session(
+                soc_start=soc,
+                soc_target=100,
+                battery_kwh=battery_kwh,
+                start_energy_kwh=0.0,
+                cost_per_kwh=0.0,
+                source="external",
+            )
+            print(f"⚡ Recarga externa detectada via BYD (SOC {soc:.0f}%, custo R$ 0,00)")
+            return {"action": "started", "session_uuid": sess["session_uuid"]}
+        else:
+            start_dt = datetime.fromisoformat(active["start_time"])
+            duration = int(max(0, (datetime.now() - start_dt).total_seconds()))
+            soc_start = active.get("soc_start")
+            cur_soc = soc if soc is not None else active.get("soc_end")
+            delta_soc = (
+                max(0.0, float(cur_soc) - float(soc_start))
+                if (cur_soc is not None and soc_start is not None)
+                else 0.0
+            )
+            energy_kwh = round((delta_soc / 100.0) * float(active.get("battery_kwh") or battery_kwh), 4)
+            avg_power_w = (
+                round((energy_kwh * 1000.0) / (duration / 3600.0), 1)
+                if duration > 0 and energy_kwh > 0
+                else 0.0
+            )
+            update_charge_session_progress(
+                active["session_uuid"],
+                current_energy_kwh=energy_kwh,
+                current_soc=cur_soc,
+                duration_seconds=duration,
+                avg_power_w=avg_power_w,
+            )
+            return {"action": "updated", "session_uuid": active["session_uuid"]}
+    elif active is not None:
+        status = _finalize_external_charge_session(active, soc)
+        return {"action": "finalized", "session_uuid": active["session_uuid"], "status": status}
+    return None
 
 
 def seed_car_soc_from_byd():
@@ -2192,27 +2530,27 @@ def db_daily_history(days=30, year=None, month=None):
     """
     cfg = load_config()
     cost = cfg.get("kwh_cost", 0.956)
+    billing_cycle_day = int(cfg.get("billing_cycle_day", 9) or 1)
 
     conn = get_db()
     try:
         today = datetime.now().date()
         today_str = today.strftime("%Y-%m-%d")
         if year and month:
-            first = datetime(year, month, 1)
-            nxt = datetime(year + (1 if month == 12 else 0),
-                           1 if month == 12 else month + 1, 1)
-            last = nxt - timedelta(days=1)
+            cycle_start, cycle_end = energia_previsao._cycle_bounds(
+                year, month, billing_cycle_day, today
+            )
             sorted_days = [
-                (first + timedelta(days=i)).strftime("%Y-%m-%d")
-                for i in range((last - first).days + 1)
+                (cycle_start + timedelta(days=i)).strftime("%Y-%m-%d")
+                for i in range((cycle_end - cycle_start).days + 1)
             ]
-            # dias futuros do mês corrente não existem — fora da tabela/gráfico
+            # dias futuros do ciclo corrente não existem — fora da tabela/gráfico
             sorted_days = [d for d in sorted_days if d <= today_str]
             if not sorted_days:
-                # Mês inteiro no futuro (navegação ▶): sem dados, sem 500
+                # Ciclo inteiro no futuro (navegação ▶): sem dados, sem 500
                 return []
             start_day = sorted_days[0]
-            tomorrow = nxt.strftime("%Y-%m-%d")
+            tomorrow = (cycle_end + timedelta(days=1)).strftime("%Y-%m-%d")
         else:
             start_day = (today - timedelta(days=days - 1)).strftime("%Y-%m-%d")
             tomorrow = (today + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -3299,6 +3637,16 @@ def poll_loop():
                     if seed_err_streak == 1:
                         traceback.print_exc(file=sys.stdout)
 
+            # ── Recarga externa (fora de casa) via telemetria BYD ──
+            try:
+                sync_external_charge_session(
+                    br_switch_on=bool(br and br.get("switch", False)),
+                    br_power_w=br_power_w,
+                    charging_idle=(charging.state == ChargingTracker.STATE_IDLE),
+                )
+            except Exception as e:
+                print(f"⚠️ Sync recarga externa: {e}")
+
             # ── Analisador de tensão (rede fraca/alta com a placa viva) ──
             # Só tensão MEDIDA abre evento: leitura falha (None, ex. wifi do
             # medidor) não é falta de energia — sem a placa viva não haveria
@@ -3784,11 +4132,14 @@ def db_monthly_stats(year: int, month: int):
     """
     cfg = load_config()
     cost = cfg.get("kwh_cost", 0.956)
-    first = f"{year:04d}-{month:02d}-01"
-    if month == 12:
-        last = f"{year + 1:04d}-01-01"
-    else:
-        last = f"{year:04d}-{month + 1:02d}-01"
+    billing_cycle_day = int(cfg.get("billing_cycle_day", 9) or 1)
+    today = datetime.now().date()
+    today_str = today.strftime("%Y-%m-%d")
+    cycle_start, cycle_end = energia_previsao._cycle_bounds(
+        year, month, billing_cycle_day, today
+    )
+    first = cycle_start.isoformat()
+    last = (cycle_end + timedelta(days=1)).isoformat()
     conn = get_db()
     try:
         by_day = dict(
@@ -3800,11 +4151,12 @@ def db_monthly_stats(year: int, month: int):
         )
 
         daily = []
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        day = datetime.fromisoformat(first).date()
-        last_d = datetime.fromisoformat(last).date()
+        day = cycle_start
+        last_d = cycle_end + timedelta(days=1)
         while day < last_d:
             ds = day.strftime("%Y-%m-%d")
+            if ds > today_str:
+                break
             if ds == today_str:
                 # Dia em curso: snapshot parcial engana o total — integra ao vivo
                 nd = (day + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -3819,7 +4171,7 @@ def db_monthly_stats(year: int, month: int):
                 ).fetchone()
                 if not has_readings:
                     day += timedelta(days=1)
-                    continue  # dia sem nenhum dado (futuro/mês incompleto)
+                    continue  # dia sem nenhum dado (futuro/ciclo incompleto)
                 kwh = _sql_kwh(conn, "power", ds, nd)
             daily.append({"day": ds, "kwh": kwh, "cost": round(kwh * cost, 2)})
             day += timedelta(days=1)
@@ -3833,6 +4185,9 @@ def db_monthly_stats(year: int, month: int):
         return {
             "year": year,
             "month": month,
+            "cycle_start": cycle_start.isoformat(),
+            "cycle_end": cycle_end.isoformat(),
+            "billing_cycle_day": billing_cycle_day,
             "total_kwh": total_kwh,
             "breaker_kwh": round(breaker_kwh, 4),
             "total_cost": round((total_kwh + breaker_kwh) * cost, 2),
@@ -3849,6 +4204,39 @@ def api_monthly(year: int, month: int):
         raise HTTPException(status_code=400, detail="mês deve ser 1-12 e ano 2000-2100")
     key = ("monthly", year, month)
     return _ttl_get_or_compute(key, 45, lambda: db_monthly_stats(year, month))
+
+
+@app.get("/api/forecast")
+def api_forecast(year: int = None, month: int = None):
+    """Previsão probabilística (EWMA + dia da semana + Monte Carlo) até o fim do ciclo."""
+    now = datetime.now()
+    y = year or now.year
+    m = month or now.month
+    if not 1 <= m <= 12 or not 2000 <= y <= 2100:
+        raise HTTPException(status_code=400, detail="mês deve ser 1-12 e ano 2000-2100")
+
+    def _compute():
+        cfg = load_config()
+        kwh_cost = float(cfg.get("kwh_cost", 0.985))
+        billing_cycle_day = int(cfg.get("billing_cycle_day", 9))
+        fase2_factor = float(cfg.get("fase2_factor", 1.91))
+        # Mês passado: lê 120 dias para cobrir o ciclo cruzando mês; atual: 60 dias
+        is_past = (y < now.year) or (y == now.year and m < now.month)
+        if is_past:
+            d_data = api_daily_history(days=180)
+        else:
+            d_data = api_daily_history(days=60)
+        return energia_previsao.prever_ciclo(
+            history_days=d_data.get("days") or [],
+            year=y,
+            month=m,
+            kwh_cost=kwh_cost,
+            now=now,
+            billing_cycle_day=billing_cycle_day,
+            fase2_factor=fase2_factor,
+        )
+
+    return _ttl_get_or_compute(("forecast", y, m), 60, _compute)
 
 
 @app.post("/api/cloud-sync")
@@ -3948,6 +4336,8 @@ def _outages_payload(days: int):
                 "source": source,
                 "note": note,
             })
+        with _sentinel_lock:
+            sentinel_info = dict(_sentinel_status) if _sentinel_status else None
         return {
             "days": days,
             "monitoring_since": first_row,
@@ -3957,6 +4347,7 @@ def _outages_payload(days: int):
             "last_apagao": next(
                 (e for e in events if e["kind"] == "apagao"), None
             ),
+            "sentinel": sentinel_info,
             "events": events,
         }
     finally:
@@ -3968,6 +4359,155 @@ def api_outages(days: int = 30):
     return _ttl_get_or_compute(
         ("outages", days), 20, lambda: _outages_payload(days)
     )
+
+
+@app.post("/api/outages/sentinel")
+def api_outages_sentinel(body: dict):
+    """Recebe heartbeat e quedas confirmadas do PC sentinela (guarda_energia.py)."""
+    global _sentinel_status
+    host = str(body.get("host") or "pc")[:64]
+    ac_online = body.get("ac_online")
+    batt = body.get("battery_pct")
+    try:
+        now_dt = datetime.fromisoformat(body["now"]) if body.get("now") else datetime.now()
+        monitor_since = (
+            datetime.fromisoformat(body["monitor_since"])
+            if body.get("monitor_since")
+            else None
+        )
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=f"Timestamp inválido: {e}")
+
+    confirmed: list[tuple[datetime, datetime, bool]] = []
+    for item in body.get("outages") or []:
+        try:
+            s_dt = datetime.fromisoformat(item["start_time"])
+            e_dt = datetime.fromisoformat(item["end_time"])
+            if e_dt < s_dt:
+                continue
+            confirmed.append((s_dt, e_dt, bool(item.get("match_boot_only", False))))
+        except (KeyError, ValueError, TypeError):
+            continue
+
+    conn = get_db()
+    try:
+        stats = reconcile_outages_from_sentinel(
+            conn,
+            monitor_since=monitor_since,
+            now_dt=now_dt,
+            confirmed_outages=confirmed,
+            host=host,
+            ac_online=ac_online,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    with _sentinel_lock:
+        _sentinel_status = {
+            "host": host,
+            "last_seen": datetime.now().isoformat(timespec="seconds"),
+            "monitor_since": monitor_since.isoformat(timespec="seconds") if monitor_since else None,
+            "ac_online": ac_online,
+            "battery_pct": batt,
+        }
+
+    if any(stats.values()):
+        _invalidate_outage_caches()
+        print(f"⚡ Sentinela ({host}) reconciliou eventos: {stats}")
+
+    return {"ok": True, "reconciled": stats}
+
+
+@app.patch("/api/outages/{outage_id}")
+def api_update_outage(outage_id: int, body: dict):
+    """Ajuste manual de um registro de apagão/evento de rede."""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT id, kind, start_time, end_time, duration_s, min_voltage, "
+            "max_voltage, source, note FROM outages WHERE id=?",
+            (outage_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Evento não encontrado")
+
+        kind = body.get("kind", row[1])
+        if kind not in _VALID_OUTAGE_KINDS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"kind inválido (use {', '.join(_VALID_OUTAGE_KINDS)})",
+            )
+
+        start_s = body.get("start_time", row[2])
+        end_s = body.get("end_time", row[3])
+        note = body.get("note", row[8])
+
+        try:
+            start_dt = datetime.fromisoformat(start_s).replace(microsecond=0)
+            end_dt = (
+                datetime.fromisoformat(end_s).replace(microsecond=0)
+                if end_s
+                else None
+            )
+        except (ValueError, TypeError) as e:
+            raise HTTPException(status_code=400, detail=f"Timestamp inválido: {e}")
+
+        if end_dt is not None and end_dt < start_dt:
+            raise HTTPException(
+                status_code=400, detail="Fim não pode ser anterior ao início"
+            )
+
+        dur_s = (
+            max(0, int((end_dt - start_dt).total_seconds()))
+            if end_dt is not None
+            else None
+        )
+        conn.execute(
+            "UPDATE outages SET kind=?, start_time=?, end_time=?, duration_s=?, "
+            "source='manual', note=? WHERE id=?",
+            (
+                kind,
+                start_dt.isoformat(timespec="seconds"),
+                end_dt.isoformat(timespec="seconds") if end_dt else None,
+                dur_s,
+                note,
+                outage_id,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    _invalidate_outage_caches()
+    return {
+        "ok": True,
+        "event": {
+            "id": outage_id,
+            "kind": kind,
+            "start_time": start_dt.isoformat(timespec="seconds"),
+            "end_time": end_dt.isoformat(timespec="seconds") if end_dt else None,
+            "duration_s": dur_s,
+            "source": "manual",
+            "note": note,
+        },
+    }
+
+
+@app.delete("/api/outages/{outage_id}")
+def api_delete_outage(outage_id: int):
+    """Remove um registro incorreto de apagão/evento de rede."""
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM outages WHERE id=?", (outage_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Evento não encontrado")
+        conn.commit()
+    finally:
+        conn.close()
+
+    _invalidate_outage_caches()
+    return {"ok": True, "deleted": outage_id}
 
 
 def _daily_voltage_stats(conn, col: str, since: str, bands: tuple):
@@ -4469,6 +5009,90 @@ def api_byd_manutencao_evento(
     return {"success": True, "data": data, "km": km, "tipo": tipo}
 
 
+_bat_saude_lock = threading.Lock()
+_bat_saude_cache = {"ts": 0.0, "payload": None}
+
+
+def _calcular_bateria_saude():
+    """Agrega snapshots BYD + sessões de carga para o painel de saúde LFP."""
+    agora = time.time()
+    cfg = load_config()
+    battery_kwh = float(cfg.get("car_battery_kwh") or 12.9)
+    efficiency = float(cfg.get("car_charge_efficiency") or 0.85)
+
+    conn = get_db()
+    try:
+        try:
+            snaps = conn.execute(
+                "SELECT ts, soc, is_charging, speed FROM byd_snapshots "
+                "WHERE ts >= ? ORDER BY ts",
+                (int(agora) - 180 * 86400,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            snaps = []
+        try:
+            rows = conn.execute(
+                "SELECT start_time, end_time, soc_start, soc_end, "
+                "energy_delivered_kwh, status, source "
+                "FROM charge_sessions "
+                "WHERE status IN ('completed', 'auto_stopped', 'reconstructed') "
+                "ORDER BY id DESC LIMIT 200"
+            ).fetchall()
+            sessions = [
+                {
+                    "start_time": r[0],
+                    "end_time": r[1],
+                    "soc_start": r[2],
+                    "soc_end": r[3],
+                    "energy_delivered_kwh": r[4],
+                    "status": r[5],
+                    "source": r[6],
+                }
+                for r in rows
+            ]
+        except sqlite3.OperationalError:
+            sessions = []
+    finally:
+        conn.close()
+
+    byd_st = byd_client.status()
+    snap = byd_st.get("snapshot") or {}
+    charge = charging.get_status()
+    is_charging = bool(charge.get("charging") or snap.get("is_charging"))
+
+    soc_atual = snap.get("soc")
+    if soc_atual is None and snaps:
+        soc_atual = snaps[-1][1]
+    if soc_atual is None:
+        soc_atual = cfg.get("car_current_soc")
+
+    return bateria_saude.analisar_saude_bateria(
+        snaps=snaps,
+        sessions=sessions,
+        soc_atual=soc_atual,
+        is_charging=is_charging,
+        agora_ts=agora,
+        battery_kwh=battery_kwh,
+        efficiency=efficiency,
+    )
+
+
+@app.get("/api/byd/bateria-saude")
+def api_byd_bateria_saude():
+    """Saúde da bateria LFP + recomendação de carga baseada em estudos (cache 30 s)."""
+    agora = time.time()
+    with _bat_saude_lock:
+        if (
+            _bat_saude_cache["payload"] is not None
+            and (agora - _bat_saude_cache["ts"]) < 30.0
+        ):
+            return _bat_saude_cache["payload"]
+        payload = _calcular_bateria_saude()
+        _bat_saude_cache["ts"] = agora
+        _bat_saude_cache["payload"] = payload
+        return payload
+
+
 def _brt_month_keys(months: int) -> list[str]:
     """Últimos N meses locais (BRT) como 'YYYY-MM', cronológico."""
     now = datetime.utcnow() - timedelta(hours=3)
@@ -4840,6 +5464,22 @@ def api_charge_sessions(limit: int = 50, include_active: bool = False,
     }
 
 
+@app.patch("/api/charge/sessions/{session_uuid}/cost")
+async def api_update_charge_session_cost(session_uuid: str, body: dict):
+    """Update the total cost of a charge session (e.g. paid external charge)."""
+    raw = body.get("total_cost")
+    try:
+        total_cost = float(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Custo inválido.")
+    if total_cost < 0 or total_cost > 10000:
+        raise HTTPException(status_code=400, detail="Custo fora do intervalo (0–10000).")
+    updated = update_charge_session_cost(session_uuid, total_cost)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Sessão não encontrada.")
+    return updated
+
+
 @app.get("/api/charge/summary")
 def api_charge_summary(days: int = 90, since: str = None):
     """Summary of charge sessions over the period."""
@@ -4927,6 +5567,8 @@ def api_config_update(cfg: dict = None):
     # Whitelist of allowed config keys (prevents arbitrary key injection)
     ALLOWED_CONFIG_KEYS = {
         "kwh_cost",
+        "billing_cycle_day",
+        "fase2_factor",
         "kwh_currency",
         "car_battery_kwh",
         "car_charge_power_w",
@@ -4952,6 +5594,7 @@ def api_config_update(cfg: dict = None):
     # correção manual no arquivo). Rejeição é all-or-nothing.
     CONFIG_RANGES = {
         "kwh_cost": (0.0, 100.0),
+        "fase2_factor": (0.0, 10.0),
         "car_battery_kwh": (1.0, 500.0),
         "car_charge_power_w": (0.0, 22_000.0),
         "car_target_soc": (5.0, 100.0),
@@ -4966,6 +5609,9 @@ def api_config_update(cfg: dict = None):
         "car_tank_l": (5.0, 200.0),
         "grid_nominal_v": (100.0, 260.0),
         "grid_car_nominal_v": (100.0, 260.0),
+    }
+    CONFIG_INT_RANGES = {
+        "billing_cycle_day": (1, 31),
     }
     CONFIG_BOOL_KEYS = {"car_charging", "car_charge_auto_stop", "cloud_enabled"}
     CONFIG_STR_KEYS = {"kwh_currency", "car_charge_start_time"}
@@ -4986,6 +5632,12 @@ def api_config_update(cfg: dict = None):
                 safe_cfg[k] = v
             else:
                 invalid.append(f"{k}: esperado true/false")
+        elif k in CONFIG_INT_RANGES:
+            lo, hi = CONFIG_INT_RANGES[k]
+            if isinstance(v, bool) or not isinstance(v, int) or not (lo <= v <= hi):
+                invalid.append(f"{k}: esperado inteiro entre {lo} e {hi}")
+            else:
+                safe_cfg[k] = v
         elif k in CONFIG_RANGES:
             lo, hi = CONFIG_RANGES[k]
             # bool é subclasse de int — rejeitar explicitamente
@@ -5008,6 +5660,16 @@ def api_config_update(cfg: dict = None):
     current = load_config()
     current.update(safe_cfg)
     save_config(current)
+    if any(k in safe_cfg for k in ("kwh_cost", "billing_cycle_day", "fase2_factor")):
+        with _ttl_lock:
+            for tk in [
+                tk for tk in _ttl_cache
+                if isinstance(tk, tuple) and tk and tk[0] in (
+                    "monthly", "daily_history", "forecast", "today", "hourly",
+                    "month_kwh", "month_kwh_br",
+                )
+            ]:
+                _ttl_cache.pop(tk, None)
     result = {"success": True, "updated": list(safe_cfg.keys())}
     if rejected:
         result["rejected"] = sorted(rejected)

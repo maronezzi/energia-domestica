@@ -441,5 +441,273 @@ class TestApis(RedeTestCase):
         self.assertEqual(out["days"], [])
 
 
+class TestSentinelReconciliation(RedeTestCase):
+    """Reconciliação de apagões usando o PC com bateria (guarda_energia.py)."""
+
+    def test_placa_fora_com_pc_em_ac_reclassifica_como_lacuna(self):
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 12, 26, 26)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot", note="boot")
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:27:00",
+            "monitor_since": "2026-12-19T18:03:54",
+            "ac_online": True,
+            "battery_pct": 97,
+            "outages": [],
+        })
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 1)
+
+        payload = self.d._outages_payload(30)
+        self.assertEqual(payload["apagao_count"], 0)
+        self.assertEqual(payload["total_without_power_s"], 0)
+        self.assertEqual(len(payload["events"]), 1)
+        self.assertEqual(payload["events"][0]["kind"], "lacuna")
+        self.assertEqual(payload["events"][0]["source"], "sentinel")
+        self.assertEqual(payload["sentinel"]["host"], "bruno-nvme")
+
+    def test_queda_real_curta_com_placa_fora_mais_tempo_ajusta_e_separa_lacuna(self):
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 12, 26, 26)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:27:00",
+            "monitor_since": "2026-12-19T18:03:54",
+            "ac_online": True,
+            "battery_pct": 92,
+            "outages": [
+                {"start_time": "2026-12-20T08:06:10", "end_time": "2026-12-20T08:20:00"}
+            ],
+        })
+        self.assertEqual(res["reconciled"]["adjusted"], 1)
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 0)
+
+        payload = self.d._outages_payload(30)
+        self.assertEqual(payload["apagao_count"], 1)
+        self.assertEqual(payload["total_without_power_s"], 830)
+        kinds = {e["kind"]: e for e in payload["events"]}
+        self.assertIn("apagao", kinds)
+        self.assertIn("lacuna", kinds)
+        self.assertEqual(kinds["apagao"]["source"], "sentinel")
+        self.assertEqual(kinds["lacuna"]["start_time"], "2026-12-20T08:20:00")
+        self.assertEqual(kinds["lacuna"]["end_time"], "2026-12-20T12:26:26")
+
+    def test_pc_sem_cobertura_continua_nao_apaga_boot_antigo(self):
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 9, 0, 0)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            conn.commit()
+        finally:
+            conn.close()
+
+        # PC só começou a monitorar depois do início da queda
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:00:00",
+            "monitor_since": "2026-12-20T08:30:00",
+            "ac_online": True,
+            "battery_pct": 99,
+            "outages": [],
+        })
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 0)
+        payload = self.d._outages_payload(30)
+        self.assertEqual(payload["apagao_count"], 1)
+        self.assertEqual(payload["events"][0]["source"], "boot")
+
+    def test_ajuste_manual_nao_e_sobrescrito_pelo_sentinela(self):
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 8, 30, 0)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="manual", note="dono confirmou")
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:00:00",
+            "monitor_since": "2026-12-19T18:00:00",
+            "ac_online": True,
+            "battery_pct": 99,
+            "outages": [],
+        })
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 0)
+        payload = self.d._outages_payload(30)
+        self.assertEqual(payload["apagao_count"], 1)
+        self.assertEqual(payload["events"][0]["source"], "manual")
+
+    def test_idempotencia_envio_repetido_nao_duplica(self):
+        body = {
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:00:00",
+            "monitor_since": "2026-12-19T18:00:00",
+            "ac_online": True,
+            "battery_pct": 99,
+            "outages": [
+                {"start_time": "2026-12-20T10:00:00", "end_time": "2026-12-20T10:10:00"}
+            ],
+        }
+        r1 = self.d.api_outages_sentinel(body)
+        r2 = self.d.api_outages_sentinel(body)
+        self.assertEqual(r1["reconciled"]["inserted"], 1)
+        self.assertEqual(r2["reconciled"]["inserted"], 0)
+        self.assertEqual(self.d._outages_payload(30)["apagao_count"], 1)
+
+    def test_micropiscada_upower_ajusta_boot_e_separa_lacuna(self):
+        """Caso real de 20/12: piscada de 2s derrubou a placa por 4h20m."""
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 12, 26, 26)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:27:00",
+            "monitor_since": "2026-12-19T18:03:54",
+            "ac_online": True,
+            "battery_pct": 97,
+            "outages": [{
+                "start_time": "2026-12-20T08:06:02",
+                "end_time": "2026-12-20T08:06:04",
+                "match_boot_only": True,
+            }],
+        })
+        self.assertEqual(res["reconciled"]["adjusted"], 1)
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 0)
+        payload = self.d._outages_payload(30)
+        self.assertEqual(payload["apagao_count"], 1)
+        self.assertEqual(payload["total_without_power_s"], 2)
+        kinds = {e["kind"]: e for e in payload["events"]}
+        self.assertIn("piscada", kinds["apagao"]["note"])
+        self.assertEqual(kinds["lacuna"]["start_time"], "2026-12-20T08:06:04")
+        self.assertEqual(kinds["lacuna"]["end_time"], "2026-12-20T12:26:26")
+
+    def test_micropiscada_sem_boot_na_placa_e_ignorada(self):
+        """Notebook desplugado por 10s com a placa de pé NÃO cria apagão falso."""
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": "2026-12-20T12:00:00",
+            "monitor_since": "2026-12-20T08:00:00",
+            "ac_online": True,
+            "battery_pct": 98,
+            "outages": [{
+                "start_time": "2026-12-20T10:00:00",
+                "end_time": "2026-12-20T10:00:10",
+                "match_boot_only": True,
+            }],
+        })
+        self.assertEqual(res["reconciled"]["inserted"], 0)
+        self.assertEqual(self.d._outages_payload(30)["apagao_count"], 0)
+
+    def test_autonomia_da_placa_com_pc_desligado(self):
+        """PC desligado: placa detecta apagão sozinha no boot e PC ligando depois não apaga."""
+        last_reading = datetime.now() - timedelta(minutes=25)
+        boot_dt = datetime.now() - timedelta(minutes=10)
+        self._seed_reading(last_reading)
+        with patch.object(self.d, "board_boot_time", return_value=boot_dt.timestamp()):
+            self.d.detect_outage_on_startup()
+        payload = self.d._outages_payload(7)
+        self.assertEqual(payload["apagao_count"], 1)
+        self.assertEqual(payload["events"][0]["source"], "boot")
+
+        # PC liga 5 minutos depois do boot da placa → monitor_since é posterior → preserva apagão
+        now = datetime.now()
+        res = self.d.api_outages_sentinel({
+            "host": "bruno-nvme",
+            "now": _iso(now),
+            "monitor_since": _iso(now - timedelta(minutes=5)),
+            "ac_online": True,
+            "battery_pct": 100,
+            "outages": [],
+        })
+        self.assertEqual(res["reconciled"]["reclassified_as_lacuna"], 0)
+        self.assertEqual(self.d._outages_payload(7)["apagao_count"], 1)
+
+
+class TestManualOutageAdjustment(RedeTestCase):
+    """PATCH/DELETE /api/outages/{id} para correção manual."""
+
+    def test_patch_ajusta_tipo_e_horarios_e_recalcula_duracao(self):
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 12, 26, 26)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            ev_id = conn.execute("SELECT id FROM outages LIMIT 1").fetchone()[0]
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_update_outage(ev_id, {
+            "kind": "apagao",
+            "start_time": "2026-12-20T08:06:00",
+            "end_time": "2026-12-20T08:16:00",
+            "note": "energia voltou em 10 min",
+        })
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["event"]["duration_s"], 600)
+        self.assertEqual(res["event"]["source"], "manual")
+        self.assertEqual(self.d._outages_payload(30)["total_without_power_s"], 600)
+
+    def test_patch_rejeita_fim_antes_do_inicio(self):
+        from fastapi import HTTPException
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 9, 0, 0)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            ev_id = conn.execute("SELECT id FROM outages LIMIT 1").fetchone()[0]
+            conn.commit()
+        finally:
+            conn.close()
+
+        with self.assertRaises(HTTPException) as ctx:
+            self.d.api_update_outage(ev_id, {
+                "start_time": "2026-12-20T10:00:00",
+                "end_time": "2026-12-20T09:00:00",
+            })
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_delete_remove_evento(self):
+        from fastapi import HTTPException
+        t0 = datetime(2026, 12, 20, 8, 6, 1)
+        t1 = datetime(2026, 12, 20, 9, 0, 0)
+        conn = self.d.get_db()
+        try:
+            self.d._insert_outage(conn, "apagao", t0, t1, source="boot")
+            ev_id = conn.execute("SELECT id FROM outages LIMIT 1").fetchone()[0]
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.d.api_delete_outage(ev_id)
+        self.assertTrue(res["ok"])
+        self.assertEqual(self.d._outages_payload(30)["events"], [])
+        with self.assertRaises(HTTPException) as ctx:
+            self.d.api_delete_outage(ev_id)
+        self.assertEqual(ctx.exception.status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

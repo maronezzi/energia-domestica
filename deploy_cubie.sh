@@ -6,7 +6,7 @@
 # Também reinstala o vigia-energia (deploy/vigia-energia.sh → /etc/vigia/).
 set -euo pipefail
 
-IP="${1:-192.168.18.133}"
+IP="${1:-192.168.18.134}"
 SRC="$(cd "$(dirname "$0")" && pwd)"
 URL="http://100.124.147.12:8050"
 FORCE="${FORCE:-0}"
@@ -42,6 +42,7 @@ rsync -az --no-perms --no-owner --no-group \
   --exclude='.git' --exclude='.gitignore' \
   --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.ruff_cache' \
   --exclude='.qwen' --exclude='logs' --exclude='venv' --exclude='.venv' \
+  --exclude='.gstack' --exclude='faturas/' --exclude='esp32-wifi-csi/' \
   --exclude='data/' \
   "$SRC/" "root@${IP}:/media/mmcblk0p1/energia/"
 
