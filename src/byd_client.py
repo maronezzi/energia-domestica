@@ -1082,7 +1082,7 @@ def _build_byd_config(cfg: dict):
 # 0600); restarts e o fim do serviço deixam de gerar login; quando a BYD
 # rejeitar o token, o re-login espera uma janela de cortesia para o dono
 # conseguir usar o app sem ser chutado de volta.
-# pybyd é pinado em 0.0.79 (requirements.txt): `_session` e
+# pybyd é pinado em 0.0.97 (requirements.txt): `_session` e
 # `_call_with_reauth` são privados da lib e conferidos contra essa versão.
 
 _reauth_state: dict | None = None
@@ -1189,13 +1189,13 @@ def _courtesy_reauth(client) -> dict | None:
         return None  # pybyd inesperado: comportamento padrão da lib
     state = {"proven": False, "first_reject": None}
 
-    async def wrapped(fn):
+    async def wrapped(fn, *args, **kwargs):
         try:
             return await fn()
         except BydSessionExpiredError:
             if not state["proven"]:
                 print("BYD: token salvo rejeitado pela BYD — logando de novo")
-                return await original(fn)
+                return await original(fn, *args, **kwargs)
             now = time.monotonic()
             if state["first_reject"] is None:
                 state["first_reject"] = now
@@ -1207,7 +1207,7 @@ def _courtesy_reauth(client) -> dict | None:
                 raise  # janela de cortesia: o erro sobe para o loop de coleta
             state["first_reject"] = None
             print("BYD: fim da janela de cortesia — re-logando")
-            return await original(fn)
+            return await original(fn, *args, **kwargs)
 
     client._call_with_reauth = wrapped
     return state
